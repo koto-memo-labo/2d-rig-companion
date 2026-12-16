@@ -869,3 +869,82 @@ test('--yes honors explicit --preview --install --launch flags in --dry-run mode
     fs.rmSync(appsDir, { recursive: true, force: true });
   }
 });
+
+test('runBuildAppWizard inherits macOS locale fallback when LANG is unset or UTF-8 and honors overrides', async () => {
+  const repoRoot = createFakeMacRepo({ packs: [], withDist: true });
+  try {
+    const vfs = createFakeMacFs(repoRoot);
+
+    // 1. LANG=UTF-8 falls back to macOS ja-JP -> Japanese output
+    {
+      const { io, out } = createScriptedIO();
+      const res = await runBuildAppWizard({
+        repoRoot,
+        platform: 'darwin',
+        arch: 'arm64',
+        argv: ['--dry-run', '--yes'],
+        env: { PATH: '/usr/bin:/bin', LANG: 'UTF-8' },
+        existsSync: vfs.existsSync,
+        statSync: vfs.statSync,
+        getMacSystemLocale: () => 'ja-JP',
+        getIntlLocale: () => 'en-US',
+        io,
+      });
+      assert.equal(res.exitCode, 0);
+      assert.equal(res.lang, 'ja');
+      assert.match(out.join('\n'), /macOS アプリ作成ウィザード/);
+    }
+
+    // 2. Explicit LANG=en_US.UTF-8 overrides macOS ja-JP fallback -> English output
+    {
+      const { io, out } = createScriptedIO();
+      const res = await runBuildAppWizard({
+        repoRoot,
+        platform: 'darwin',
+        arch: 'arm64',
+        argv: ['--dry-run', '--yes'],
+        env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
+        existsSync: vfs.existsSync,
+        statSync: vfs.statSync,
+        getMacSystemLocale: () => 'ja-JP',
+        getIntlLocale: () => 'ja-JP',
+        io,
+      });
+      assert.equal(res.exitCode, 0);
+      assert.equal(res.lang, 'en');
+      assert.match(out.join('\n'), /macOS App Build Wizard/);
+    }
+
+    // 3. Explicit --lang=en / --lang=ja takes highest priority
+    {
+      const { io } = createScriptedIO();
+      const enRes = await runBuildAppWizard({
+        repoRoot,
+        platform: 'darwin',
+        arch: 'arm64',
+        argv: ['--dry-run', '--yes', '--lang=en'],
+        env: { PATH: '/usr/bin:/bin', LANG: 'ja_JP.UTF-8' },
+        existsSync: vfs.existsSync,
+        statSync: vfs.statSync,
+        getMacSystemLocale: () => 'ja-JP',
+        io,
+      });
+      assert.equal(enRes.lang, 'en');
+
+      const jaRes = await runBuildAppWizard({
+        repoRoot,
+        platform: 'darwin',
+        arch: 'arm64',
+        argv: ['--dry-run', '--yes', '--lang=ja'],
+        env: { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
+        existsSync: vfs.existsSync,
+        statSync: vfs.statSync,
+        getMacSystemLocale: () => 'en-US',
+        io,
+      });
+      assert.equal(jaRes.lang, 'ja');
+    }
+  } finally {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+  }
+});

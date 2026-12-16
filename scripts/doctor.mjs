@@ -148,16 +148,114 @@ export function parseDoctorArgs(argv = []) {
   return opts;
 }
 
-export function resolveDoctorLang({ langArg = null, env = process.env } = {}) {
+const NON_LANGUAGE_LOCALE_RE = /^(?:c|posix|utf-?8|us-?ascii|ascii|iso[-_]?\d+.*)$/i;
+
+export function parseLocaleLanguageTag(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Strip encoding/modifier suffixes (e.g. ".UTF-8", "@euro")
+  const base = trimmed.split(/[.@]/)[0].trim();
+  if (!base || NON_LANGUAGE_LOCALE_RE.test(base)) return null;
+
+  const primary = base.split(/[-_]/)[0].toLowerCase();
+  if (!/^[a-z]{2,3}$/.test(primary) || primary === 'utf') return null;
+  return primary;
+}
+
+export function parseMacAppleLanguagesOutput(raw) {
+  if (typeof raw !== 'string') return null;
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const cleaned = line
+      .trim()
+      .replace(/^[(),\s]+|[(),\s]+$/g, '')
+      .replace(/^["']|["']$/g, '')
+      .trim();
+    if (!cleaned) continue;
+    if (parseLocaleLanguageTag(cleaned)) {
+      return cleaned;
+    }
+  }
+  return null;
+}
+
+export function detectMacSystemLocale({ execFileSync = nodeExecFileSync } = {}) {
+  try {
+    const out = execFileSync('defaults', ['read', '-g', 'AppleLanguages'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 1000,
+    });
+    const first = parseMacAppleLanguagesOutput(String(out || ''));
+    if (first) return first;
+  } catch {
+    // Ignore errors/timeouts and try AppleLocale below
+  }
+
+  try {
+    const out = execFileSync('defaults', ['read', '-g', 'AppleLocale'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 1000,
+    });
+    const trimmed = String(out || '').trim();
+    if (parseLocaleLanguageTag(trimmed)) {
+      return trimmed;
+    }
+  } catch {
+    // Ignore errors/timeouts
+  }
+
+  return null;
+}
+
+export function detectIntlLocale() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale || null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveDoctorLang({
+  langArg = null,
+  env = process.env,
+  platform = process.platform,
+  execFileSync = nodeExecFileSync,
+  getMacSystemLocale,
+  getIntlLocale,
+} = {}) {
   if (langArg === 'ja' || langArg === 'en') {
     return langArg;
   }
+
   const localeCandidates = [env?.LC_ALL, env?.LC_MESSAGES, env?.LANG];
   for (const candidate of localeCandidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim().toLowerCase().startsWith('ja') ? 'ja' : 'en';
+    const tag = parseLocaleLanguageTag(candidate);
+    if (tag) {
+      return tag === 'ja' ? 'ja' : 'en';
     }
   }
+
+  if (platform === 'darwin') {
+    const macLocale =
+      typeof getMacSystemLocale === 'function'
+        ? getMacSystemLocale()
+        : detectMacSystemLocale({ execFileSync });
+    const macTag = parseLocaleLanguageTag(macLocale);
+    if (macTag) {
+      return macTag === 'ja' ? 'ja' : 'en';
+    }
+  }
+
+  const intlLocale = typeof getIntlLocale === 'function' ? getIntlLocale() : detectIntlLocale();
+  const intlTag = parseLocaleLanguageTag(intlLocale);
+  if (intlTag === 'ja') {
+    return 'ja';
+  }
+
   return 'en';
 }
 
@@ -500,15 +598,22 @@ export async function runDoctor(options = {}) {
   const env = options.env || process.env;
   const nodeVersionStr = options.nodeVersion || process.versions.node;
   const strict = Boolean(options.strict);
-  const lang = resolveDoctorLang({ langArg: options.lang || null, env });
-  const copy = COPY[lang];
-
   const existsSync = options.existsSync || fs.existsSync;
   const statSync = options.statSync || fs.statSync;
   const readdirSync = options.readdirSync || fs.readdirSync;
   const readFileSync = options.readFileSync || fs.readFileSync;
   const execFileSync = options.execFileSync || nodeExecFileSync;
   const now = options.now || (() => new Date().toISOString());
+
+  const lang = resolveDoctorLang({
+    langArg: options.lang || null,
+    env,
+    platform,
+    execFileSync,
+    getMacSystemLocale: options.getMacSystemLocale,
+    getIntlLocale: options.getIntlLocale,
+  });
+  const copy = COPY[lang];
 
   const checks = [];
   const pushCheck = (id, status, message, { fix = null, note = null, details = {} } = {}) => {

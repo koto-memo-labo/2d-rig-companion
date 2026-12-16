@@ -9,8 +9,11 @@ import {
   CORE_PACKAGES,
   MAC_PLIST_BUDDY_PATH,
   REPO_ROOT,
+  detectMacSystemLocale,
   formatDoctorReport,
   parseDoctorArgs,
+  parseLocaleLanguageTag,
+  parseMacAppleLanguagesOutput,
   resolveAgyBinaryForDoctor,
   resolveDoctorLang,
   resolveElectronBinaryForDoctor,
@@ -206,12 +209,151 @@ test('parseDoctorArgs parses flags and resolveDoctorLang respects LC_ALL / LC_ME
   assert.equal(badLang.lang, null);
   assert.equal(badLang.invalidLang, 'fr');
 
-  assert.equal(resolveDoctorLang({ langArg: 'en', env: { LC_ALL: 'ja_JP.UTF-8' } }), 'en');
-  assert.equal(resolveDoctorLang({ env: { LC_ALL: 'ja_JP.UTF-8', LANG: 'en_US.UTF-8' } }), 'ja');
-  assert.equal(resolveDoctorLang({ env: { LC_MESSAGES: 'ja-JP', LANG: 'C' } }), 'ja');
-  assert.equal(resolveDoctorLang({ env: { LANG: 'ja_JP.UTF-8' } }), 'ja');
-  assert.equal(resolveDoctorLang({ env: { LANG: 'en_US.UTF-8' } }), 'en');
-  assert.equal(resolveDoctorLang({ env: {} }), 'en');
+  const neutralFallback = {
+    platform: 'linux',
+    getMacSystemLocale: () => null,
+    getIntlLocale: () => 'en-US',
+  };
+
+  assert.equal(resolveDoctorLang({ langArg: 'en', env: { LC_ALL: 'ja_JP.UTF-8' }, ...neutralFallback }), 'en');
+  assert.equal(resolveDoctorLang({ env: { LC_ALL: 'ja_JP.UTF-8', LANG: 'en_US.UTF-8' }, ...neutralFallback }), 'ja');
+  assert.equal(resolveDoctorLang({ env: { LC_MESSAGES: 'ja-JP', LANG: 'C' }, ...neutralFallback }), 'ja');
+  assert.equal(resolveDoctorLang({ env: { LANG: 'ja_JP.UTF-8' }, ...neutralFallback }), 'ja');
+  assert.equal(resolveDoctorLang({ env: { LANG: 'en_US.UTF-8' }, ...neutralFallback }), 'en');
+  assert.equal(resolveDoctorLang({ env: {}, ...neutralFallback }), 'en');
+});
+
+test('resolveDoctorLang ignores non-language env tokens and falls back to macOS system locale then Intl', () => {
+  // parseLocaleLanguageTag ignores empty / POSIX / encoding-only tokens
+  assert.equal(parseLocaleLanguageTag(''), null);
+  assert.equal(parseLocaleLanguageTag('C'), null);
+  assert.equal(parseLocaleLanguageTag('C.UTF-8'), null);
+  assert.equal(parseLocaleLanguageTag('POSIX'), null);
+  assert.equal(parseLocaleLanguageTag('UTF-8'), null);
+  assert.equal(parseLocaleLanguageTag('ja_JP.UTF-8'), 'ja');
+  assert.equal(parseLocaleLanguageTag('en_US.UTF-8'), 'en');
+  assert.equal(parseLocaleLanguageTag('fr-FR'), 'fr');
+
+  // parseMacAppleLanguagesOutput extracts first valid entry from `defaults read -g AppleLanguages`
+  assert.equal(
+    parseMacAppleLanguagesOutput('(\n    "ja-JP",\n    "en-US"\n)\n'),
+    'ja-JP'
+  );
+  assert.equal(
+    parseMacAppleLanguagesOutput('(\n    en-US,\n    ja-JP\n)\n'),
+    'en-US'
+  );
+
+  // LANG=UTF-8 / LC_ALL=C / POSIX / unset fall back to macOS system locale (mocked ja-JP -> ja)
+  for (const env of [{}, { LANG: 'UTF-8' }, { LC_ALL: 'C', LANG: 'POSIX' }, { LC_ALL: 'C.UTF-8' }]) {
+    assert.equal(
+      resolveDoctorLang({
+        env,
+        platform: 'darwin',
+        getMacSystemLocale: () => 'ja-JP',
+        getIntlLocale: () => 'en-US',
+      }),
+      'ja'
+    );
+  }
+
+  // Real `defaults` parsing via mocked execFileSync (AppleLanguages, and AppleLocale fallback)
+  assert.equal(
+    detectMacSystemLocale({
+      execFileSync: (_cmd, args) =>
+        args.includes('AppleLanguages') ? '(\n    "ja-JP",\n    "en-JP"\n)\n' : '',
+    }),
+    'ja-JP'
+  );
+  assert.equal(
+    detectMacSystemLocale({
+      execFileSync: (_cmd, args) => {
+        if (args.includes('AppleLanguages')) throw new Error('Domain not found');
+        return 'ja_JP\n';
+      },
+    }),
+    'ja_JP'
+  );
+
+  // Explicit LANG=en_US.UTF-8 takes priority over macOS ja-JP fallback
+  let macLookupCalled = false;
+  assert.equal(
+    resolveDoctorLang({
+      env: { LANG: 'en_US.UTF-8' },
+      platform: 'darwin',
+      getMacSystemLocale: () => {
+        macLookupCalled = true;
+        return 'ja-JP';
+      },
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'en'
+  );
+  assert.equal(macLookupCalled, false);
+
+  // LC_ALL=C skips C and respects LANG=en_US.UTF-8 without falling back to macOS ja-JP
+  assert.equal(
+    resolveDoctorLang({
+      env: { LC_ALL: 'C', LANG: 'en_US.UTF-8' },
+      platform: 'darwin',
+      getMacSystemLocale: () => 'ja-JP',
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'en'
+  );
+
+  // Explicit --lang=en / --lang=ja always wins over env and macOS system locale
+  assert.equal(
+    resolveDoctorLang({
+      langArg: 'en',
+      env: { LANG: 'ja_JP.UTF-8' },
+      platform: 'darwin',
+      getMacSystemLocale: () => 'ja-JP',
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'en'
+  );
+  assert.equal(
+    resolveDoctorLang({
+      langArg: 'ja',
+      env: { LANG: 'en_US.UTF-8' },
+      platform: 'darwin',
+      getMacSystemLocale: () => 'en-US',
+      getIntlLocale: () => 'en-US',
+    }),
+    'ja'
+  );
+
+  // When macOS defaults lookup fails or on non-darwin, falls back to Intl locale
+  assert.equal(
+    resolveDoctorLang({
+      env: { LANG: 'UTF-8' },
+      platform: 'darwin',
+      execFileSync: () => {
+        throw new Error('defaults unavailable');
+      },
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'ja'
+  );
+  assert.equal(
+    resolveDoctorLang({
+      env: {},
+      platform: 'linux',
+      getMacSystemLocale: () => 'ja-JP',
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'ja'
+  );
+  assert.equal(
+    resolveDoctorLang({
+      env: { LANG: 'UTF-8' },
+      platform: 'darwin',
+      getMacSystemLocale: () => 'en-US',
+      getIntlLocale: () => 'ja-JP',
+    }),
+    'en'
+  );
 });
 
 test('runDoctor reports healthy 0-pack macOS setup with exitCode 0 and all 12 checks', async () => {

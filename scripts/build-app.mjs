@@ -997,10 +997,15 @@ export async function runBuildAppWizard(options = {}) {
   const homedir = options.homedir || os.homedir();
   const argv = options.argv || [];
 
+  const execFileSync = options.execFileSync || nodeExecFileSync;
   const parsed = parseBuildAppArgs(argv);
   const lang = resolveDoctorLang({
     langArg: options.lang || parsed.lang || null,
     env,
+    platform,
+    execFileSync,
+    getMacSystemLocale: options.getMacSystemLocale,
+    getIntlLocale: options.getIntlLocale,
   });
   const ja = lang === 'ja';
 
@@ -1016,7 +1021,6 @@ export async function runBuildAppWizard(options = {}) {
     utimesSync: options.utimesSync || fs.utimesSync,
   };
 
-  const execFileSync = options.execFileSync || nodeExecFileSync;
   const runCommand = options.runCommand || defaultRunCommand;
   const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const detectRunning = options.detectRunningApp || (() => detectRunningApp({ execFileSync }));
