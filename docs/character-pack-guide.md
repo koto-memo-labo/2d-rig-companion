@@ -662,8 +662,9 @@ npm run qa:pack -- --pack <pack-id>
 # 5. Inspect parts, expressions, and mesh wireframes live in Web Studio
 npm run dev
 
-# 6. Build standalone macOS Desktop Companion (release/2DRigCompanion.app)
-npm run build:pet:mac
+# 6. Build & install standalone macOS Desktop Companion (interactive wizard, or direct build via build:pet:mac)
+npm run build:app
+# (or non-interactive direct bundle build: npm run build:pet:mac)
 ```
 
 ### What `npm run check:packs` Verifies

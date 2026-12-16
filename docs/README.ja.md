@@ -61,16 +61,23 @@ npm run dev
 
 - **環境診断コマンド（`npm run doctor`）**: Node.js / npm、`node_modules`、Electron バイナリ、`dist/`、キャラクターパック（0 件は正常）、MediaPipe 資産、CLI QA 用 Chrome/Chromium、任意 `agy` CLI、macOS ビルド／入力連動要件を一括確認できます。OS ロケールによる日英自動切替に加え、`--lang=ja|en`・`--json`・`--strict` オプションに対応しており、トラブル時は出力をそのままチャット AI に貼り付けて相談できます。
 
-### macOS スタンドアロンアプリ（`release/2DRigCompanion.app`）のビルド
+### macOS スタンドアロンアプリ（`2DRigCompanion.app`）のビルド・配置
 
 ```bash
-# 同梱の汎用デフォルトアイコン（electron/app-icon.png）でビルド
+# おすすめ: 対話式ウィザード（キャラ＆アイコン自動検出 → ビルド → プレビュー起動 → /Applications へ安全配置）
+npm run build:app
+
+# 実行予定の手順だけ確認するドライラン
+npm run build:app -- --dry-run --yes
+
+# 従来の直接ビルド（同梱の汎用デフォルトアイコン electron/app-icon.png で release/2DRigCompanion.app を生成）
 npm run build:pet:mac
 
-# 任意: PET_APP_ICON で独自 PNG（相対・絶対パス可）を指定して AppIcon.icns を差し替え
+# 任意: build:pet:mac 直接実行時に PET_APP_ICON で独自 PNG を指定
 PET_APP_ICON=/path/to/your-icon.png npm run build:pet:mac
 ```
 
+- **対話式ウィザード（`npm run build:app`）**: 配置済みキャラクターパックと `public/characters/<id>/avatar.png` を自動検出し、パック整合性確認・`npm run build`・`scripts/build-mac-pet-app.mjs` 実行・プレビュー起動（`open release/2DRigCompanion.app`）・`ditto` による `/Applications/2DRigCompanion.app` への安全なステージング配置（稼働中アプリの終了確認、権限不足時の `~/Applications` フォールバック対応）・macOS 権限設定案内までを 1 コマンドで完結できます。`--lang=ja|en`・`--dry-run`・`--yes`・`--pack=<id>`・`--icon=<path|default>`・`--preview`/`--no-preview`・`--install`/`--no-install` オプションに対応しています。
 - 出力先: `release/2DRigCompanion.app`（実行ファイル `2DRigCompanion`、Bundle ID `com.koto-memo-labo.2d-rig-companion`）
 - 設定・データ保存先（`userData`）: `~/Library/Application Support/2d-rig-companion/`（`pet-settings.json`, `pet-bounds.json`, `pet-chat-workspace/`）
 - デフォルトアイコン（`electron/app-icon.png` 1024×1024、`electron/tray-icon.png` 36×36 単色テンプレート）は `npm run generate:icons` で決定論的に再生成できます。

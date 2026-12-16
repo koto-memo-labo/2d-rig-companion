@@ -16,6 +16,7 @@
     "preview": "vite preview --config config/vite.config.ts",
     "generate:icons": "node scripts/generate-default-icons.mjs",
     "test:pet": "node --test tests/*.test.mjs",
+    "build:app": "node scripts/build-app.mjs",
     "build:pet:mac": "npm run build && node scripts/build-mac-pet-app.mjs"
   },
   "dependencies": {

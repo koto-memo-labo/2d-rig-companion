@@ -62,6 +62,7 @@ All desktop companion UI copy (tray/context menus, application menu, chat, setti
 - **Localization & Usage Descriptions**:
   - Configures English `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` in `Info.plist`, and bundles both `en.lproj/InfoPlist.strings` and `ja.lproj/InfoPlist.strings` with localized display names and camera/microphone permission strings.
 - **Native Dependencies & Code Signing**: Removes `default_app.asar` and packages as non-ASAR (`Contents/Resources/app/`) so `koffi` (`darwin_arm64` / `darwin_x64`) can be loaded via `dlopen`. Clears extended attributes (`xattr -cr`) and ad-hoc signs `koffi.node` and the entire `.app` bundle (`codesign --force --deep --sign -`).
+- **Interactive Build & Install Wizard (`npm run build:app` / [build-app.mjs](../scripts/build-app.mjs))**: Bilingual (EN/JA) interactive CLI wrapper around `npm run build` and `scripts/build-mac-pet-app.mjs`. Auto-detects installed character packs and `avatar.png` icon candidates, validates pack integrity, handles single-instance process conflicts before preview (`open release/2DRigCompanion.app`) or installation, performs staged atomic-style replacement into `/Applications/2DRigCompanion.app` via `ditto` (with `~/Applications` fallback on permission errors), and supports `--dry-run` / `--yes` non-interactive flags.
 
 ---
 

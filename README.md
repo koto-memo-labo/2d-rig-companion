@@ -61,16 +61,23 @@ npm run dev
 
 - **Environment Diagnostics (`npm run doctor`)**: Runs a read-only check of Node.js, npm, `node_modules`, Electron, `dist/`, character packs (0 packs is normal), MediaPipe assets, local Chrome/Chromium for `npm run qa:pack`, optional `agy` CLI, and macOS packaging/input prerequisites. Supports `--lang=en|ja` (auto-detected from OS locale by default), `--json`, and `--strict`. If anything fails, you can paste the output directly into an AI chat assistant for troubleshooting.
 
-### Build Standalone macOS App (`release/2DRigCompanion.app`)
+### Build & Install Standalone macOS App (`2DRigCompanion.app`)
 
 ```bash
-# Default build using the bundled original icon (electron/app-icon.png)
+# Recommended: interactive wizard (detects character packs & avatar icon, builds, previews, and safely installs to /Applications)
+npm run build:app
+
+# Dry-run preview of the wizard without modifying files
+npm run build:app -- --dry-run --yes
+
+# Direct non-interactive build to release/2DRigCompanion.app using the default icon (electron/app-icon.png)
 npm run build:pet:mac
 
-# Optional: override the macOS AppIcon.icns with your own PNG (relative or absolute path)
+# Optional: override AppIcon.icns with your own PNG when using build:pet:mac directly
 PET_APP_ICON=/path/to/your-icon.png npm run build:pet:mac
 ```
 
+- **Interactive Wizard (`npm run build:app`)**: Auto-detects installed character packs and `public/characters/<id>/avatar.png` for the app icon, verifies pack integrity, runs `npm run build` and `scripts/build-mac-pet-app.mjs`, offers preview launch (`open release/2DRigCompanion.app`) and safe staged installation to `/Applications/2DRigCompanion.app` (with `ditto`, running-process handling, and `~/Applications` fallback on permission errors), and displays macOS permission guidance. Supports `--lang=en|ja`, `--dry-run`, `--yes`, `--pack=<id>`, `--icon=<path|default>`, `--preview`/`--no-preview`, and `--install`/`--no-install`.
 - Output bundle: `release/2DRigCompanion.app` (executable `2DRigCompanion`, Bundle ID `com.koto-memo-labo.2d-rig-companion`).
 - Runtime `userData` directory: `~/Library/Application Support/2d-rig-companion/` (`pet-settings.json`, `pet-bounds.json`, `pet-chat-workspace/`).
 - Default icons (`electron/app-icon.png` 1024×1024 and `electron/tray-icon.png` 36×36 monochrome template) can be deterministically regenerated anytime with `npm run generate:icons`.

@@ -662,8 +662,9 @@ npm run qa:pack -- --pack <pack-id>
 # 5. Web スタジオを起動してパーツ・表情・メッシュワイヤーフレームを目視確認
 npm run dev
 
-# 6. macOS スタンドアロンアプリ（release/2DRigCompanion.app）をビルド
-npm run build:pet:mac
+# 6. macOS スタンドアロンアプリを作成して /Applications へ配置（対話式ウィザード）
+npm run build:app
+# （直接 release/2DRigCompanion.app のみ生成する場合: npm run build:pet:mac）
 ```
 
 ### `npm run check:packs` の検査項目

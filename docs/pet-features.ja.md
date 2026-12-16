@@ -62,6 +62,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 - **ローカライズ＆権限説明文字列**:
   - `Info.plist` に英語の `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` を設定し、`en.lproj/InfoPlist.strings` と `ja.lproj/InfoPlist.strings` に日英双方の表示名・カメラ／マイク権限説明を同梱。
 - **ネイティブ依存＆署名**: `default_app.asar` を除去して非 ASAR（`Contents/Resources/app/`）構成とし、`koffi`（`darwin_arm64` / `darwin_x64`）を `dlopen` 可能に同梱。`xattr -cr` 後に `koffi.node` と `.app` 全体を ad-hoc 署名（`codesign --force --deep --sign -`）。
+- **対話式ビルド＆配置ウィザード（`npm run build:app` / [build-app.mjs](../scripts/build-app.mjs)）**: `npm run build` と `scripts/build-mac-pet-app.mjs` を束ねる日英対応 CLI ラッパー。キャラクターパック＆`avatar.png` 自動検出、ビルド前パック整合性チェック、単一インスタンスロックを考慮した起動中プロセス終了確認、プレビュー起動（`open release/2DRigCompanion.app`）、`ditto` による `/Applications/2DRigCompanion.app` への安全なステージング置換（権限不足時は `~/Applications` へフォールバック）を提供し、`--dry-run` や `--yes` 非対話モードにも対応。
 
 ---
 
