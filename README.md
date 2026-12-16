@@ -47,14 +47,19 @@ A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Compani
 # 1. Install dependencies
 npm install
 
-# 2. Verify character pack decoupling, tests, and frontend build
+# 2. Diagnose local prerequisites (Node.js, Electron, dist/, Chrome, macOS tools, etc.)
+npm run doctor
+
+# 3. Verify character pack decoupling, tests, and frontend build
 npm run check:packs
 npm run test:pet
 npm run build
 
-# 3. Start local Web Studio (+ dev desktop companion bridge)
+# 4. Start local Web Studio (+ dev desktop companion bridge)
 npm run dev
 ```
+
+- **Environment Diagnostics (`npm run doctor`)**: Runs a read-only check of Node.js, npm, `node_modules`, Electron, `dist/`, character packs (0 packs is normal), MediaPipe assets, local Chrome/Chromium for `npm run qa:pack`, optional `agy` CLI, and macOS packaging/input prerequisites. Supports `--lang=en|ja` (auto-detected from OS locale by default), `--json`, and `--strict`. If anything fails, you can paste the output directly into an AI chat assistant for troubleshooting.
 
 ### Build Standalone macOS App (`release/2DRigCompanion.app`)
 

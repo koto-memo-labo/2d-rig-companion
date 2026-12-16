@@ -4,9 +4,13 @@
   "version": "1.0.0",
   "license": "AGPL-3.0-only",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "vite --config config/vite.config.ts",
     "build": "tsc --noEmit && vite build --config config/vite.config.ts",
+    "doctor": "node scripts/doctor.mjs",
     "check:packs": "node scripts/check-character-decoupling.mjs",
     "qa:pack": "node scripts/qa-character-pack.mjs",
     "preview": "vite preview --config config/vite.config.ts",

@@ -47,14 +47,19 @@
 # 1. 依存関係のインストール
 npm install
 
-# 2. キャラ非依存チェック・自動テスト・フロントエンドビルド
+# 2. ローカル環境の自動診断（Node.js・Electron・dist/・Chrome・macOS ツール等）
+npm run doctor
+
+# 3. キャラ非依存チェック・自動テスト・フロントエンドビルド
 npm run check:packs
 npm run test:pet
 npm run build
 
-# 3. ローカル Web スタジオ起動（開発用デスクトップペット連携込み）
+# 4. ローカル Web スタジオ起動（開発用デスクトップペット連携込み）
 npm run dev
 ```
+
+- **環境診断コマンド（`npm run doctor`）**: Node.js / npm、`node_modules`、Electron バイナリ、`dist/`、キャラクターパック（0 件は正常）、MediaPipe 資産、CLI QA 用 Chrome/Chromium、任意 `agy` CLI、macOS ビルド／入力連動要件を一括確認できます。OS ロケールによる日英自動切替に加え、`--lang=ja|en`・`--json`・`--strict` オプションに対応しており、トラブル時は出力をそのままチャット AI に貼り付けて相談できます。
 
 ### macOS スタンドアロンアプリ（`release/2DRigCompanion.app`）のビルド
 
