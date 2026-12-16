@@ -1,0 +1,176 @@
+# 2D Rig Companion
+
+<p>
+  <strong>English</strong> ·
+  <a href="./docs/README.ja.md">日本語</a> ·
+  <a href="./docs/pet-features.md">Desktop Companion Specification</a> ·
+  <a href="./docs/character-pack-guide.md">Character Pack Guide</a>
+</p>
+
+A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Companion** (`2DRigCompanion.app`) with local MediaPipe ARKit 52 face tracking, Physics3 coupled pendulums, interactive desktop reactions, and optional AI chat via Antigravity CLI (`agy`).
+
+> **Source-Code-Only Distribution (Local Build Only — No Character Assets Included)**  
+> This repository publishes **source code only** and intentionally ships **zero character artwork, rigs, or illustration assets**. It builds and runs cleanly with 0 character packs installed (displaying a setup guide empty state), and is designed for you to add your own locally prepared 2D character packs before building locally.
+
+---
+
+## Key Features
+
+### Standalone macOS Desktop Companion (`2DRigCompanion.app`)
+- **Frameless Transparent Overlay**: Always-on-top across all Spaces and full-screen apps, with pixel-accurate click-through (alpha hit-testing) and `Option / Ctrl + Left Click` click-through lock.
+- **Window Ergonomics**: Smooth dragging, proportional scroll-wheel / corner-grip resizing (`180px–900px`), multi-display bounds validation & persistence (`userData/pet-bounds.json`), and a macOS menu bar template tray icon that automatically adapts to light/dark themes.
+- **Interactive Reactions & Physics**: Click reactions (head/body), head-pat detection, drag-lift struggle animation, idle drowsy/sleep cycle (configurable `10–60s` or off), 2D canvas particle effects, global cursor follow, and privacy-safe CoreGraphics global input nod (never reads typed characters).
+- **AI Chat Overlay (`agy` CLI)**: Floating chat bubble (`CommandOrControl+Shift+Space` or double-click) with per-character isolated conversations, 6-emotion structured responses (`neutral`, `happy`, `shy`, `surprised`, `troubled`, `smug`) driving facial expressions & particles, text-driven viseme lip-sync, and 5 character-neutral persona presets (`Friendly Companion`, `Polite & Gentle`, `Tsundere`, `Cool & Concise`, `Playful & Casual`) plus custom instructions.
+- **Bilingual UI & Settings (`schemaVersion: 4`)**: Automatic / Japanese / English language switching across menus, chat overlay, error messages, and the native-styled Settings window (`General`, `AI / Models`, `Character`, and `Workspace` sandbox status).
+
+### Web Studio (`npm run dev`)
+- **Zero-SDK WebGL2 2.5D Renderer**: 4×4 Cubic Bézier FFD, 1D Bézier path deformation, WebGL2 Hardware Stencil eye clipping, unified `Body → Neck → Head` forward kinematics, and translucent brow/lash passes over bangs.
+- **Physics3 Coupled Pendulums**: Multi-stage spring-pendulum chains for hair, accessories, eye jelly highlights, clothing, and tails.
+- **100% Local Face Tracking & Lip-Sync**: Offline bundled MediaPipe Face Landmarker (`public/mediapipe/`, ARKit 52) with One-Euro filtering, Privacy Mode, microphone audio lip-sync, and optional iPhone VTS UDP bridge.
+- **5-Language Studio UI**: Material Design 3 + Apple HIG desktop & mobile Studio UI (`简体中文`, `繁體中文`, `English`, `日本語`, `한국어`), layer inspector lightbox, expression presets, and rig JSON / PNG snapshot export.
+
+---
+
+## Prerequisites
+
+- **Node.js 22+** (and npm)
+- **macOS (Apple Silicon / Intel)** for building `2DRigCompanion.app` (`scripts/build-mac-pet-app.mjs`) and CoreGraphics global input features  
+  *(Web Studio `npm run dev` / `npm run build` and `npm run test:pet` run on Linux/macOS/Windows.)*
+- **Antigravity CLI (`agy`)** *(optional — required only for AI chat inside the Desktop Companion)*  
+  Resolved in order: `PET_AGY_PATH` env var → `/Applications/Gemini.app/Contents/Helpers/agy` → `agy` on `PATH`.
+
+---
+
+## Quick Start & Local Build
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Verify character pack decoupling, tests, and frontend build
+npm run check:packs
+npm run test:pet
+npm run build
+
+# 3. Start local Web Studio (+ dev desktop companion bridge)
+npm run dev
+```
+
+### Build Standalone macOS App (`release/2DRigCompanion.app`)
+
+```bash
+# Default build using the bundled original icon (electron/app-icon.png)
+npm run build:pet:mac
+
+# Optional: override the macOS AppIcon.icns with your own PNG (relative or absolute path)
+PET_APP_ICON=/path/to/your-icon.png npm run build:pet:mac
+```
+
+- Output bundle: `release/2DRigCompanion.app` (executable `2DRigCompanion`, Bundle ID `com.koto-memo-labo.2d-rig-companion`).
+- Runtime `userData` directory: `~/Library/Application Support/2d-rig-companion/` (`pet-settings.json`, `pet-bounds.json`, `pet-chat-workspace/`).
+- Default icons (`electron/app-icon.png` 1024×1024 and `electron/tray-icon.png` 36×36 monochrome template) can be deterministically regenerated anytime with `npm run generate:icons`.
+- See [`config/env.example`](./config/env.example) for optional environment variables (`PET_APP_ICON`, `PET_AGY_PATH`).
+
+---
+
+## Creating & Installing Local Character Packs
+
+Character packs are discovered automatically at build time via `import.meta.glob('./*/pack.json')` in `src/characters/registry.ts`. Because no character assets are included in this repository, place your own character pack locally before running `npm run build` or `npm run build:pet:mac`:
+
+```text
+src/characters/<your-id>/
+  └── pack.json               # Pack metadata & localized labels (schema: 1)
+
+public/characters/<your-id>/
+  ├── rig.json                # 2D part hierarchy & pivots (schema: 2)
+  ├── avatar.png              # Optional portrait thumbnail
+  └── parts/
+      └── *.png               # Pixel-aligned RGBA part layers
+```
+
+### Minimal `src/characters/<your-id>/pack.json` Example
+
+```json
+{
+  "schema": 1,
+  "id": "my-companion",
+  "order": 0,
+  "accent": "#2E66E5",
+  "assetBase": "./characters/my-companion",
+  "rig": "rig.json",
+  "license": "Personal / Local Use Only",
+  "avatar": {
+    "candidates": ["avatar.png"],
+    "badgeStyle": "portrait"
+  },
+  "render": {
+    "bangsShadow": { "alpha": 0.14, "offsetY": 16 }
+  },
+  "i18n": {
+    "zh-CN": {
+      "name": "示例角色",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "本地自定义 2D 角色",
+      "featureHint": "支持表情、物理与本地面部追踪",
+      "keywords": "companion custom"
+    },
+    "en": {
+      "name": "My Companion",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "Custom local 2D character rig",
+      "featureHint": "Expressions, physics, and local face tracking",
+      "keywords": "companion custom"
+    },
+    "ja": {
+      "name": "マイコンパニオン",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "ローカル配置のカスタム 2D キャラクター",
+      "featureHint": "表情・物理演算・ローカル顔トラッキング対応",
+      "keywords": "companion custom"
+    }
+  }
+}
+```
+
+Run `npm run check:packs` after placing a pack to verify that `pack.json`, `rig.json` (`schema: 2`), and every referenced part PNG exist and that no character IDs are hardcoded in `src/`.
+
+For the complete `pack.json` / `rig.json` schema reference, part ID naming conventions, stencil clipping, auto-detected capabilities, and troubleshooting, see the [Character Pack Authoring Guide (`docs/character-pack-guide.md`)](./docs/character-pack-guide.md).
+
+### Creating a Pack with an AI Coding Agent
+
+This repository includes a dedicated agent skill at [`.agents/skills/create-character-pack/SKILL.md`](./.agents/skills/create-character-pack/SKILL.md) that guides AI coding agents through end-to-end 2D character rig creation—part decomposition (Tier 1 Core / Tier 2 Rich), `scripts/rigkit/index.mjs` packaging into `schema: 2` `rig.json`, `schema: 1` `pack.json` authoring, and full CLI/Web Studio QA—while keeping all scratch assets isolated under gitignored `assets-src/<pack-id>/`.
+
+Example prompts you can give your AI coding agent:
+
+- `"Use the create-character-pack skill to create a local character pack with ID my-companion from assets-src/my-companion/master.png."`
+- `"Follow .agents/skills/create-character-pack/SKILL.md to package my layered PNGs in assets-src/my-companion/ into a verified 2D character rig pack."`
+
+---
+
+## Documentation
+
+- [日本語版 README (`docs/README.ja.md`)](./docs/README.ja.md)
+- [Desktop Companion Feature Specification (`docs/pet-features.md`)](./docs/pet-features.md)
+- [Character Pack Authoring Guide (`docs/character-pack-guide.md`)](./docs/character-pack-guide.md)
+- [Character Pack Creation Agent Skill (`.agents/skills/create-character-pack/SKILL.md`)](./.agents/skills/create-character-pack/SKILL.md)
+- [Third-Party Notices & Modification History (`THIRD_PARTY_NOTICES.md`)](./THIRD_PARTY_NOTICES.md)
+
+---
+
+## Upstream Attribution & Summary of Changes
+
+This repository (`koto-memo-labo/2d-rig-companion`) is a modified derivative of [`Misakago/langcore-live2d-studio`](https://github.com/Misakago/langcore-live2d-studio) (AGPL-3.0). Key changes made in `2026-12` include:
+
+- Complete decoupling of character packs from source code so 0-pack clean builds succeed out of the box, with all upstream CC BY-NC-ND character/illustration assets and showcase galleries removed.
+- Independent rebranding to **2D Rig Companion** (`2DRigCompanion.app`, `com.koto-memo-labo.2d-rig-companion`, `2d-rig-companion` storage & `userData` paths) with deterministic original default icons and `PET_APP_ICON` override support.
+- Standalone macOS desktop companion packaging, Antigravity CLI (`agy`) AI chat overlay with 6-emotion structured responses & viseme lip-sync, 5 character-neutral persona presets, interactive reactions, and bilingual (JA/EN) Settings (`schemaVersion: 4`).
+
+Full modification and attribution details are documented in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+
+---
+
+## License & Trademark Disclaimer
+
+- **Source Code**: Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE).
+- **Bundled MediaPipe Runtime Assets (`public/mediapipe/`)**: Unmodified Google MediaPipe assets licensed under **Apache License 2.0** — see [public/mediapipe/LICENSE](./public/mediapipe/LICENSE).
+- **Non-Affiliation**: **2D Rig Companion** is an independent open-source derivative project and is not affiliated with, endorsed by, or sponsored by Live2D Inc., LangCore Tech / Noumi, Google LLC, or Apple Inc. This software does not include or link any proprietary Cubism SDK. All trademarks belong to their respective owners.

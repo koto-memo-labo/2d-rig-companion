@@ -1,0 +1,20 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+release/
+.env
+.env.local
+
+# OS & editor files
+.DS_Store
+*.log
+
+# Local packaging, demos & scratch assets
+*.zip
+*.mp4
+assets-src/
+
+# Local character packs (not distributed in this repository)
+public/characters/
+public/model/
+src/characters/*/

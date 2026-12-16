@@ -1,0 +1,176 @@
+# 2D Rig Companion
+
+<p>
+  <a href="../README.md">English</a> ·
+  <strong>日本語</strong> ·
+  <a href="./pet-features.ja.md">デスクトップコンパニオン機能仕様書</a> ·
+  <a href="./character-pack-guide.ja.md">キャラクターパック作成ガイド</a>
+</p>
+
+外部 SDK 非依存の WebGL2 2D キャラクターリグ Studio およびスタンドアロン **macOS デスクトップコンパニオン**（`2DRigCompanion.app`）です。完全ローカルの MediaPipe ARKit 52 顔トラッキング、Physics3 連動振り子物理、デスクトップ常駐リアクション、Antigravity CLI（`agy`）連携 AI 会話機能を備えています。
+
+> **ソースコードのみ公開（ローカルビルド専用・キャラクターデータ非同梱）**  
+> 本リポジトリは **ソースコードのみ** を公開しており、キャラクター画像・イラスト・リグデータは一切同梱していません。キャラクターパック 0 件の状態でもクリーンにビルド・起動し（空状態ガイドを表示）、利用者自身が手元で用意した 2D キャラクターパックを配置してローカルビルドする前提で設計されています。
+
+---
+
+## 主な機能
+
+### スタンドアロン macOS デスクトップコンパニオン（`2DRigCompanion.app`）
+- **フレームレス透過オーバーレイ**: すべての操作スペース・フルスクリーンアプリ上に最前面表示。ピクセル単位のアルファ判定によるクリックスルーと `Option / Ctrl + 左クリック` でのクリックスルー固定に対応。
+- **ウィンドウ操作＆マルチディスプレイ対応**: 滑らかなドラッグ移動、比率固定リサイズ（ホイール／右下グリップ、`180px〜900px`）、マルチディスプレイ復帰検証・位置記憶（`userData/pet-bounds.json`）、明暗テーマへ自動追従する macOS テンプレートトレイアイコン。
+- **インタラクション＆物理演出**: 頭・体クリック反応、頭なでなで判定、ドラッグ持ち上げジタバタ、無操作時の居眠り／起床（`10〜60秒` で設定・無効化可）、2D パーティクル演出、グローバルカーソル追従、入力文字を取得しない CoreGraphics グローバル入力連動頷き。
+- **AI 会話オーバーレイ（Antigravity CLI `agy` 連携）**: `CommandOrControl+Shift+Space` またはダブルクリックで吹き出しチャットを表示。キャラ別独立会話管理、6 感情（ふつう／うれしい／照れ／びっくり／困った／ドヤ）構造化応答による表情・パーティクル連動、テキスト駆動ビゼーム口パク、汎用 5 性格プリセット（親しみやすい相棒・丁寧／おしとやか・ツンデレ・クール／簡潔・お茶目／ゆるめ）＋カスタム指示に対応。
+- **日英バイリンガル UI ＆設定画面（`schemaVersion: 4`）**: 自動（OS 追従）／日本語／英語をメニュー・チャット・エラー表示・設定画面（一般／AI・モデル／キャラクター／ワークスペース案内）へ即時反映。
+
+### Web スタジオ（`npm run dev`）
+- **ゼロ SDK WebGL2 2.5D レンダラ**: 4×4 3 次ベジェ FFD、1D ベジェパス変形、WebGL2 ハードウェアステンシル瞳クリッピング、`Body → Neck → Head` 順運動学、前髪越しの半透明眉・まつ毛描画。
+- **Physics3 連動振り子物理**: 髪・装飾・瞳ハイライト・衣装・尻尾などの多段スプリング振り子演算。
+- **100% ローカル顔トラッキング＆リップシンク**: 同梱 MediaPipe Face Landmarker（`public/mediapipe/`, ARKit 52）＋ One-Euro フィルタ＋プライバシーモード＋マイク音声リップシンク＋ iPhone VTS UDP ブリッジ。
+- **5 言語対応 Studio UI**: 简体中文 / 繁體中文 / English / 日本語 / 한국어、レイヤー拡大プレビュー、表情プリセット、PNG スナップショット／`rig.json` エクスポート。
+
+---
+
+## 動作前提
+
+- **Node.js 22 以上**（npm 付属）
+- **macOS（Apple Silicon / Intel）**: `2DRigCompanion.app` のスタンドアロンビルド（`scripts/build-mac-pet-app.mjs`）および CoreGraphics グローバル入力機能に必要  
+  （※ Web Studio の `npm run dev` / `npm run build` および `npm run test:pet` は Linux / macOS / Windows で動作します）
+- **Antigravity CLI（`agy`）**（※ 任意：デスクトップコンパニオンの AI 会話機能を使う場合のみ必要）  
+  パス解決順: 環境変数 `PET_AGY_PATH` → `/Applications/Gemini.app/Contents/Helpers/agy` → `PATH` 上の `agy`。
+
+---
+
+## クイックスタート＆ローカルビルド手順
+
+```bash
+# 1. 依存関係のインストール
+npm install
+
+# 2. キャラ非依存チェック・自動テスト・フロントエンドビルド
+npm run check:packs
+npm run test:pet
+npm run build
+
+# 3. ローカル Web スタジオ起動（開発用デスクトップペット連携込み）
+npm run dev
+```
+
+### macOS スタンドアロンアプリ（`release/2DRigCompanion.app`）のビルド
+
+```bash
+# 同梱の汎用デフォルトアイコン（electron/app-icon.png）でビルド
+npm run build:pet:mac
+
+# 任意: PET_APP_ICON で独自 PNG（相対・絶対パス可）を指定して AppIcon.icns を差し替え
+PET_APP_ICON=/path/to/your-icon.png npm run build:pet:mac
+```
+
+- 出力先: `release/2DRigCompanion.app`（実行ファイル `2DRigCompanion`、Bundle ID `com.koto-memo-labo.2d-rig-companion`）
+- 設定・データ保存先（`userData`）: `~/Library/Application Support/2d-rig-companion/`（`pet-settings.json`, `pet-bounds.json`, `pet-chat-workspace/`）
+- デフォルトアイコン（`electron/app-icon.png` 1024×1024、`electron/tray-icon.png` 36×36 単色テンプレート）は `npm run generate:icons` で決定論的に再生成できます。
+- 任意環境変数の例は [`config/env.example`](../config/env.example) を参照してください。
+
+---
+
+## ローカルキャラクターパックの作成・配置ガイド
+
+キャラクターパックは `src/characters/registry.ts` の `import.meta.glob('./*/pack.json')` によりビルド時に自動検出されます。手元の 2D キャラクターを使用する場合は、以下の構成で配置してから `npm run build` または `npm run build:pet:mac` を実行してください。
+
+```text
+src/characters/<your-id>/
+  └── pack.json               # パック定義・多言語名称（schema: 1）
+
+public/characters/<your-id>/
+  ├── rig.json                # 2D パーツ構成・ピボット定義（schema: 2）
+  ├── avatar.png              # 任意：サムネイル画像
+  └── parts/
+      └── *.png               # ピクセル整列済み透過 RGBA パーツ画像
+```
+
+### 最小 `src/characters/<your-id>/pack.json` の例
+
+```json
+{
+  "schema": 1,
+  "id": "my-companion",
+  "order": 0,
+  "accent": "#2E66E5",
+  "assetBase": "./characters/my-companion",
+  "rig": "rig.json",
+  "license": "Personal / Local Use Only",
+  "avatar": {
+    "candidates": ["avatar.png"],
+    "badgeStyle": "portrait"
+  },
+  "render": {
+    "bangsShadow": { "alpha": 0.14, "offsetY": 16 }
+  },
+  "i18n": {
+    "zh-CN": {
+      "name": "示例角色",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "本地自定义 2D 角色",
+      "featureHint": "支持表情、物理与本地面部追踪",
+      "keywords": "companion custom"
+    },
+    "en": {
+      "name": "My Companion",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "Custom local 2D character rig",
+      "featureHint": "Expressions, physics, and local face tracking",
+      "keywords": "companion custom"
+    },
+    "ja": {
+      "name": "マイコンパニオン",
+      "studioTitle": "2D Rig Companion",
+      "tagline": "ローカル配置のカスタム 2D キャラクター",
+      "featureHint": "表情・物理演算・ローカル顔トラッキング対応",
+      "keywords": "companion custom"
+    }
+  }
+}
+```
+
+配置後に `npm run check:packs` を実行すると、`pack.json`・`rig.json`（`schema: 2`）・参照パーツ PNG の整合性と、`src/` 内に特定キャラ ID がハードコードされていないことを自動検証できます。
+
+`pack.json` / `rig.json` の全フィールド仕様、パーツ ID 命名規約、クリッピング、自動能力判定、トラブルシューティングの詳細は [キャラクターパック作成ガイド (`docs/character-pack-guide.ja.md`)](./character-pack-guide.ja.md) を参照してください。
+
+### AI エージェントスキルによる自動作成
+
+本リポジトリには、専用の AI エージェントスキル [`.agents/skills/create-character-pack/SKILL.md`](../.agents/skills/create-character-pack/SKILL.md) を同梱しています。パーツ分割（Tier 1 コア / Tier 2 リッチ）、`scripts/rigkit/index.mjs` を用いた `schema: 2` `rig.json` 生成、`schema: 1` `pack.json` 作成、および CLI / Web スタジオ検証までの一連の手順を、中間素材を `.gitignore` 済みの `assets-src/<pack-id>/` へ隔離したまま実行できます。
+
+AI コーディングエージェントへの呼び出し例:
+
+- `「create-character-pack スキルを使って、assets-src/my-companion/master.png からパック ID my-companion のローカル 2D キャラクターリグパックを作成して」`
+- `「.agents/skills/create-character-pack/SKILL.md に従って、assets-src/my-companion/ のレイヤー PNG をパッケージングして検証まで実行して」`
+
+---
+
+## ドキュメント
+
+- [English README (`README.md`)](../README.md)
+- [デスクトップコンパニオン機能仕様書 (`docs/pet-features.ja.md`)](./pet-features.ja.md)
+- [キャラクターパック作成ガイド (`docs/character-pack-guide.ja.md`)](./character-pack-guide.ja.md)
+- [キャラクターパック作成 AI エージェントスキル (`.agents/skills/create-character-pack/SKILL.md`)](../.agents/skills/create-character-pack/SKILL.md)
+- [サードパーティ表記・改変履歴 (`THIRD_PARTY_NOTICES.md`)](../THIRD_PARTY_NOTICES.md)
+
+---
+
+## 上流クレジット・主な改変点
+
+本リポジトリ（`koto-memo-labo/2d-rig-companion`）は [`Misakago/langcore-live2d-studio`](https://github.com/Misakago/langcore-live2d-studio)（AGPL-3.0）をベースとした派生プロジェクトです。`2026-12` に実施した主な改変点は以下の通りです。
+
+- キャラクターパックをソースコードから完全分離し、キャラ 0 件でもクリーンにビルド・起動できる構成へ刷新（上流の CC BY-NC-ND キャラクター・イラスト資産、ショーケース、デプロイ設定をすべて除去）。
+- 独自のプロジェクト名称 **2D Rig Companion**（`2DRigCompanion.app`, `com.koto-memo-labo.2d-rig-companion`, `userData` ディレクトリ `2d-rig-companion`）へ刷新し、オリジナル汎用デフォルトアイコン生成スクリプトおよび `PET_APP_ICON` 差し替え機能を追加。
+- macOS スタンドアロンアプリ化スクリプト、Antigravity CLI（`agy`）連携 AI 会話オーバーレイ（6 感情構造化応答＋テキスト口パク）、汎用 5 性格プリセット、各種デスクトップリアクション、日英多言語 UI・設定画面（`schemaVersion: 4`）を実装。
+
+詳細は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) を参照してください。
+
+---
+
+## ライセンス・商標非提携表記
+
+- **ソースコード**: **GNU Affero General Public License v3.0（`AGPL-3.0-only`）** — 全文は [LICENSE](../LICENSE) を参照してください。
+- **同梱 MediaPipe ランタイム資産（`public/mediapipe/`）**: Google MediaPipe の無改変再配布物であり **Apache License 2.0** が適用されます — 全文は [public/mediapipe/LICENSE](../public/mediapipe/LICENSE) を参照してください。
+- **商標非提携表記**: **2D Rig Companion** は独立したオープンソース派生プロジェクトであり、株式会社 Live2D、LangCore Tech / Noumi、Google LLC、Apple Inc. およびその他いかなる商標権者とも提携・承認・スポンサー関係にはありません。本ソフトウェアはプロプライエタリな Cubism SDK を一切同梱・リンクしていません。記載の各種名称・商標は各権利者に帰属します。

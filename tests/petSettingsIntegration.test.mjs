@@ -1,0 +1,1238 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import Module, { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { EventEmitter } from 'node:events';
+
+const require = createRequire(import.meta.url);
+const PROJECT_ROOT = path.resolve(import.meta.dirname, '..');
+
+function loadPreloadWithMockElectron(preloadRelPath) {
+  const exposed = {};
+  const invokes = [];
+  const sends = [];
+  const listeners = new Map();
+
+  const mockElectron = {
+    contextBridge: {
+      exposeInMainWorld(key, api) {
+        exposed[key] = api;
+      },
+    },
+    ipcRenderer: {
+      invoke(channel, ...args) {
+        invokes.push({ channel, args });
+        return Promise.resolve({ channel, args });
+      },
+      send(channel, ...args) {
+        sends.push({ channel, args });
+      },
+      on(channel, handler) {
+        if (!listeners.has(channel)) listeners.set(channel, new Set());
+        listeners.get(channel).add(handler);
+      },
+      removeListener(channel, handler) {
+        listeners.get(channel)?.delete(handler);
+      },
+    },
+  };
+
+  const fullPath = path.join(PROJECT_ROOT, preloadRelPath);
+  const originalLoad = Module._load;
+  delete require.cache[fullPath];
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'electron') {
+      return mockElectron;
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    require(fullPath);
+  } finally {
+    Module._load = originalLoad;
+    delete require.cache[fullPath];
+  }
+
+  return {
+    exposed,
+    invokes,
+    sends,
+    emit(channel, payload) {
+      for (const fn of listeners.get(channel) || []) {
+        fn({}, payload);
+      }
+    },
+    listenerCount(channel) {
+      return listeners.get(channel)?.size || 0;
+    },
+  };
+}
+
+test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IPC channels cleanly', async () => {
+  const harness = loadPreloadWithMockElectron('electron/pet-settings-preload.cjs');
+
+  assert.deepEqual(Object.keys(harness.exposed), ['petSettingsAPI']);
+  const api = harness.exposed.petSettingsAPI;
+  assert.deepEqual(Object.keys(api).sort(), [
+    'getState',
+    'onStateUpdated',
+    'refreshModels',
+    'setLanguage',
+    'setModel',
+    'setPersona',
+    'setShowEmotionBadge',
+    'setSleep',
+  ]);
+
+  await api.getState();
+  await api.setLanguage('en');
+  await api.setLanguage('auto');
+  await api.setLanguage(12345);
+  await api.setModel('gemini-3-flash');
+  await api.setModel(null);
+  await api.setModel(12345);
+  await api.setPersona('avatar-a', {
+    presetId: 'tsundere',
+    customInstruction: '語尾は短めでお願いします',
+    unexpectedField: 'should-be-dropped',
+  });
+  await api.setPersona(12345, null);
+  await api.setShowEmotionBadge(true);
+  await api.setShowEmotionBadge(0);
+  await api.setSleep({
+    enabled: false,
+    drowsyStartSeconds: 35,
+    unexpectedField: 'should-be-dropped',
+  });
+  await api.setSleep({ enabled: 'yes', drowsyStartSeconds: NaN });
+  await api.setSleep(null);
+  await api.refreshModels();
+
+  assert.deepEqual(harness.invokes, [
+    { channel: 'pet-settings:get-state', args: [] },
+    { channel: 'pet-settings:set-language', args: ['en'] },
+    { channel: 'pet-settings:set-language', args: ['auto'] },
+    { channel: 'pet-settings:set-language', args: [''] },
+    { channel: 'pet-settings:set-model', args: ['gemini-3-flash'] },
+    { channel: 'pet-settings:set-model', args: [null] },
+    { channel: 'pet-settings:set-model', args: [null] },
+    {
+      channel: 'pet-settings:set-persona',
+      args: ['avatar-a', { presetId: 'tsundere', customInstruction: '語尾は短めでお願いします' }],
+    },
+    { channel: 'pet-settings:set-persona', args: ['', {}] },
+    { channel: 'pet-settings:set-show-emotion-badge', args: [true] },
+    { channel: 'pet-settings:set-show-emotion-badge', args: [false] },
+    {
+      channel: 'pet-settings:set-sleep',
+      args: [{ enabled: false, drowsyStartSeconds: 35 }],
+    },
+    { channel: 'pet-settings:set-sleep', args: [{}] },
+    { channel: 'pet-settings:set-sleep', args: [{}] },
+    { channel: 'pet-settings:refresh-models', args: [] },
+  ]);
+
+  const received = [];
+  const off = api.onStateUpdated((payload) => received.push(payload));
+  assert.equal(harness.listenerCount('pet-settings:state'), 1);
+
+  const sampleState = {
+    selectedModel: 'gemini-3-flash',
+    modelsStatus: 'ready',
+    models: [{ id: 'gemini-3-flash', label: 'Gemini 3 Flash' }],
+    modelsError: null,
+    agyBinaryPath: '/Applications/Gemini.app/Contents/Helpers/agy',
+    chatUi: { showEmotionBadge: true },
+  };
+  harness.emit('pet-settings:state', sampleState);
+  assert.deepEqual(received, [sampleState]);
+
+  off();
+  assert.equal(harness.listenerCount('pet-settings:state'), 0);
+  harness.emit('pet-settings:state', { ...sampleState, selectedModel: null });
+  assert.equal(received.length, 1);
+});
+
+test('pet-chat-preload.cjs exposes minimal petChatAPI and routes optional characterId on resetConversation', async () => {
+  const harness = loadPreloadWithMockElectron('electron/pet-chat-preload.cjs');
+
+  assert.deepEqual(Object.keys(harness.exposed), ['petChatAPI']);
+  const api = harness.exposed.petChatAPI;
+  assert.deepEqual(Object.keys(api).sort(), [
+    'cancel',
+    'close',
+    'getState',
+    'onFocusInput',
+    'onStateUpdated',
+    'resetConversation',
+    'sendMessage',
+  ]);
+
+  await api.getState();
+  await api.sendMessage('こんにちは');
+  await api.sendMessage(null);
+  await api.cancel();
+  await api.resetConversation();
+  await api.resetConversation('avatar-b');
+  await api.resetConversation('   ');
+  api.close();
+
+  assert.deepEqual(harness.invokes, [
+    { channel: 'pet-chat:get-state', args: [] },
+    { channel: 'pet-chat:send', args: ['こんにちは'] },
+    { channel: 'pet-chat:send', args: [''] },
+    { channel: 'pet-chat:cancel', args: [] },
+    { channel: 'pet-chat:reset', args: [] },
+    { channel: 'pet-chat:reset', args: ['avatar-b'] },
+    { channel: 'pet-chat:reset', args: [] },
+  ]);
+  assert.deepEqual(harness.sends, [{ channel: 'pet-chat:close', args: [] }]);
+
+  const states = [];
+  let focused = 0;
+  const offState = api.onStateUpdated((payload) => states.push(payload));
+  const offFocus = api.onFocusInput(() => {
+    focused += 1;
+  });
+
+  harness.emit('pet-chat:state', { characterId: 'avatar-b', showEmotionBadge: true });
+  harness.emit('pet-chat:focus-input');
+  assert.equal(states.length, 1);
+  assert.equal(states[0].characterId, 'avatar-b');
+  assert.equal(focused, 1);
+
+  offState();
+  offFocus();
+  assert.equal(harness.listenerCount('pet-chat:state'), 0);
+  assert.equal(harness.listenerCount('pet-chat:focus-input'), 0);
+});
+
+test('pet-preload.cjs exposes getSettings and routes pet:get-settings IPC cleanly', async () => {
+  const harness = loadPreloadWithMockElectron('electron/pet-preload.cjs');
+
+  assert.deepEqual(Object.keys(harness.exposed), ['petAPI']);
+  const api = harness.exposed.petAPI;
+  assert.equal(typeof api.getSettings, 'function');
+
+  await api.getSettings();
+  assert.deepEqual(harness.invokes, [{ channel: 'pet:get-settings', args: [] }]);
+});
+
+test('build-mac-pet-app.mjs whitelist includes pet-settings-preload.cjs, petI18n.cjs, petPersonas.cjs and all listed electron files exist', () => {
+  const buildScriptPath = path.join(PROJECT_ROOT, 'scripts', 'build-mac-pet-app.mjs');
+  const scriptSrc = fs.readFileSync(buildScriptPath, 'utf8');
+
+  const match = scriptSrc.match(
+    /destElectronDir[\s\S]*?for\s*\(\s*const\s+file\s+of\s*\[([\s\S]*?)\]\s*\)/
+  );
+  assert.ok(match, 'Expected electron file whitelist array in build-mac-pet-app.mjs');
+
+  const files = Array.from(match[1].matchAll(/'([^']+)'/g)).map((m) => m[1]);
+  assert.ok(
+    files.includes('pet-settings-preload.cjs'),
+    'pet-settings-preload.cjs must be in build-mac-pet-app.mjs whitelist'
+  );
+  assert.ok(
+    files.includes('petI18n.cjs'),
+    'petI18n.cjs must be in build-mac-pet-app.mjs whitelist'
+  );
+  assert.ok(
+    files.includes('petPersonas.cjs'),
+    'petPersonas.cjs must be in build-mac-pet-app.mjs whitelist'
+  );
+
+  for (const file of files) {
+    const absPath = path.join(PROJECT_ROOT, 'electron', file);
+    assert.equal(fs.existsSync(absPath), true, `Whitelisted electron file missing: ${file}`);
+  }
+});
+
+test('changing selectedModel in PetSettingsStore preserves active conversation_id in PetAgyClient', async () => {
+  const { createPetSettingsStore } = require('../electron/petSettingsStore.cjs');
+  const { createPetAgyClient } = require('../electron/petAgyClient.cjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-settings-conv-test-'));
+  const spawnedArgs = [];
+
+  try {
+    const store = createPetSettingsStore({ userDataPath: tmpDir });
+    const client = createPetAgyClient({
+      userDataPath: tmpDir,
+      existsSync: () => false,
+      spawn: (_bin, args) => {
+        spawnedArgs.push(args);
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        queueMicrotask(() => {
+          child.stdout.emit(
+            'data',
+            JSON.stringify({
+              conversation_id: 'conv-keep-42',
+              status: 'success',
+              response: 'ok',
+            })
+          );
+          child.exitCode = 0;
+          child.emit('exit', 0, null);
+          child.emit('close', 0, null);
+        });
+        return child;
+      },
+    });
+
+    await client.sendMessage('hello', { model: store.getSelectedModel() });
+    assert.equal(client.getConversationId(), 'conv-keep-42');
+
+    // Simulate settings model change without resetting conversation
+    store.setSelectedModel('gemini-3-pro');
+    assert.equal(store.getSelectedModel(), 'gemini-3-pro');
+    assert.equal(client.getConversationId(), 'conv-keep-42');
+
+    await client.sendMessage('follow-up', { model: store.getSelectedModel() });
+    assert.equal(spawnedArgs.length, 2);
+    assert.ok(spawnedArgs[1].includes('--model'));
+    assert.equal(spawnedArgs[1][spawnedArgs[1].indexOf('--model') + 1], 'gemini-3-pro');
+    assert.ok(spawnedArgs[1].includes('--conversation'));
+    assert.equal(
+      spawnedArgs[1][spawnedArgs[1].indexOf('--conversation') + 1],
+      'conv-keep-42'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('changing a character persona resets only that character conversation and injects new persona on next turn', async () => {
+  const { createPetSettingsStore } = require('../electron/petSettingsStore.cjs');
+  const { createPetAgyClient } = require('../electron/petAgyClient.cjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-persona-reset-test-'));
+  const spawnedArgs = [];
+  let callIndex = 0;
+
+  try {
+    const store = createPetSettingsStore({ userDataPath: tmpDir });
+    const client = createPetAgyClient({
+      userDataPath: tmpDir,
+      existsSync: () => false,
+      spawn: (_bin, args) => {
+        spawnedArgs.push(args);
+        const idx = ++callIndex;
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.kill = () => true;
+        queueMicrotask(() => {
+          child.stdout.emit(
+            'data',
+            JSON.stringify({
+              conversation_id: `conv-turn-${idx}`,
+              status: 'success',
+              response: JSON.stringify({ reply: `reply-${idx}`, emotion: 'happy', intensity: 0.8 }),
+            })
+          );
+          child.exitCode = 0;
+          child.emit('exit', 0, null);
+          child.emit('close', 0, null);
+        });
+        return child;
+      },
+    });
+
+    await client.sendMessage('hello alpha', {
+      characterId: 'avatar-a',
+      characterName: 'アルファ',
+      persona: store.getPersona('avatar-a'),
+    });
+    await client.sendMessage('hello beta', {
+      characterId: 'avatar-b',
+      characterName: 'ベータ',
+      persona: store.getPersona('avatar-b'),
+    });
+    assert.equal(client.getConversationId('avatar-a'), 'conv-turn-1');
+    assert.equal(client.getConversationId('avatar-b'), 'conv-turn-2');
+
+    // Update avatar-a persona and reset only avatar-a conversation
+    store.setPersona('avatar-a', {
+      presetId: 'tsundere',
+      customInstruction: 'ユーザーのことは先輩と呼んでください。',
+    });
+    client.resetConversation('avatar-a');
+
+    assert.equal(client.getConversationId('avatar-a'), null);
+    assert.equal(client.getConversationId('avatar-b'), 'conv-turn-2');
+
+    // Next turn for avatar-a starts fresh with updated preset + customInstruction + characterName
+    await client.sendMessage('次の質問', {
+      characterId: 'avatar-a',
+      characterName: 'アルファ',
+      persona: store.getPersona('avatar-a'),
+    });
+    const alphaNextArgs = spawnedArgs[2];
+    assert.equal(alphaNextArgs.includes('--conversation'), false);
+    const alphaPrompt = alphaNextArgs[alphaNextArgs.indexOf('-p') + 1];
+    assert.match(alphaPrompt, /「アルファ」/);
+    assert.match(alphaPrompt, /ツンデレ/);
+    assert.match(alphaPrompt, /ユーザーのことは先輩と呼んでください。/);
+
+    // Next turn for avatar-b keeps its existing conversation_id
+    await client.sendMessage('続きの相談', {
+      characterId: 'avatar-b',
+      characterName: 'ベータ',
+      persona: store.getPersona('avatar-b'),
+    });
+    const betaNextArgs = spawnedArgs[3];
+    assert.equal(betaNextArgs.includes('--conversation'), true);
+    assert.equal(
+      betaNextArgs[betaNextArgs.indexOf('--conversation') + 1],
+      'conv-turn-2'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('pet-main.cjs handles 0-character state, arbitrary character packs, tray tooltip sync, persona presets, language switching, and in-flight isolation', async () => {
+  const {
+    DEFAULT_CHARACTER_KEY,
+    DEFAULT_PRESET_ID,
+    EMOTION_LABELS_JA,
+    getEmotionLabels,
+    getPersonaPresets,
+  } = require('../electron/petPersonas.cjs');
+  const { MAIN_MESSAGES } = require('../electron/petI18n.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-main-ipc-test-'));
+
+  const ipcHandlers = new Map();
+  const ipcListeners = new Map();
+  const createdWindows = [];
+  const chatBroadcasts = [];
+  const settingsBroadcasts = [];
+  const petActivities = [];
+  const petMainActions = [];
+  const trayTooltips = [];
+  const appMenus = [];
+  let lastTray = null;
+  let mockOsLocale = 'ja-JP';
+
+  class MockWebContents extends EventEmitter {
+    constructor(kind) {
+      super();
+      this._kind = kind;
+      this._destroyed = false;
+      this._url = '';
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isLoading() {
+      return false;
+    }
+    setWindowOpenHandler() {}
+    getURL() {
+      return this._url;
+    }
+    send(channel, payload) {
+      if (channel === 'pet-chat:state') {
+        chatBroadcasts.push(payload);
+      } else if (channel === 'pet-settings:state') {
+        settingsBroadcasts.push(payload);
+      } else if (channel === 'pet:chat-activity') {
+        petActivities.push(payload);
+      } else if (channel === 'pet:main-action') {
+        petMainActions.push(payload);
+      }
+    }
+  }
+
+  class MockBrowserWindow extends EventEmitter {
+    constructor(opts = {}) {
+      super();
+      this._opts = opts;
+      this._title = typeof opts.title === 'string' ? opts.title : '';
+      this._destroyed = false;
+      this._visible = Boolean(opts.show);
+      this._bounds = {
+        x: opts.x || 0,
+        y: opts.y || 0,
+        width: opts.width || 340,
+        height: opts.height || 460,
+      };
+      const preloadPath = opts.webPreferences?.preload || '';
+      const kind = preloadPath.includes('chat')
+        ? 'chat'
+        : preloadPath.includes('settings')
+          ? 'settings'
+          : 'pet';
+      this._kind = kind;
+      this.webContents = new MockWebContents(kind);
+      createdWindows.push(this);
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isVisible() {
+      return this._visible;
+    }
+    isMinimized() {
+      return false;
+    }
+    isResizable() {
+      return Boolean(this._opts.resizable);
+    }
+    setResizable() {}
+    setTitle(title) {
+      this._title = title;
+    }
+    getTitle() {
+      return this._title;
+    }
+    setBounds(b) {
+      this._bounds = { ...b };
+    }
+    getBounds() {
+      return { ...this._bounds };
+    }
+    setShape() {}
+    setVisibleOnAllWorkspaces() {}
+    setAlwaysOnTop() {}
+    setIgnoreMouseEvents() {}
+    show() {
+      this._visible = true;
+    }
+    showInactive() {
+      this._visible = true;
+    }
+    hide() {
+      this._visible = false;
+    }
+    focus() {}
+    restore() {}
+    destroy() {
+      this._destroyed = true;
+      this.webContents._destroyed = true;
+    }
+    loadURL(url) {
+      this.webContents._url = url;
+      return Promise.resolve();
+    }
+  }
+  MockBrowserWindow.getFocusedWindow = () => null;
+
+  const mockApp = new EventEmitter();
+  mockApp.name = '2D Rig Companion';
+  mockApp.dock = { hide() {} };
+  mockApp.getLocale = () => mockOsLocale;
+  mockApp.requestSingleInstanceLock = () => true;
+  mockApp.getPath = () => tmpDir;
+  mockApp.whenReady = () => Promise.resolve();
+  mockApp.focus = () => {};
+  mockApp.quit = () => {};
+  mockApp.exit = () => {};
+
+  const mockMenu = {
+    setApplicationMenu(menu) {
+      appMenus.push(menu);
+    },
+    buildFromTemplate(template) {
+      return { template, popup() {} };
+    },
+  };
+
+  class MockTray extends EventEmitter {
+    constructor() {
+      super();
+      lastTray = this;
+    }
+    setToolTip(tip) {
+      trayTooltips.push(tip);
+    }
+    setContextMenu(menu) {
+      this.lastMenu = menu;
+    }
+    destroy() {}
+  }
+
+  const mockElectron = {
+    app: mockApp,
+    BrowserWindow: MockBrowserWindow,
+    Menu: mockMenu,
+    Tray: MockTray,
+    globalShortcut: {
+      register: () => true,
+      unregisterAll() {},
+    },
+    ipcMain: {
+      handle(channel, fn) {
+        ipcHandlers.set(channel, fn);
+      },
+      on(channel, fn) {
+        ipcListeners.set(channel, fn);
+      },
+    },
+    nativeImage: {
+      createFromPath: () => ({
+        isEmpty: () => true,
+        resize: () => ({ isEmpty: () => true }),
+      }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }],
+      getDisplayMatching: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getDisplayNearestPoint: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      }),
+      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+    },
+    session: {
+      defaultSession: {
+        setPermissionCheckHandler() {},
+        setPermissionRequestHandler() {},
+      },
+    },
+  };
+
+  // Controlled fake PetAgyClient to simulate in-flight replies across character switches
+  const conversationIds = new Map();
+  let pendingSend = null;
+  let cancelCount = 0;
+  let cachedModelsState = {
+    status: 'ready',
+    models: [{ id: 'gemini-3-flash', label: 'Gemini 3 Flash' }],
+    error: null,
+    errorCode: null,
+    errorMeta: null,
+  };
+  const fakeAgyClient = {
+    workspaceDir: path.join(tmpDir, 'ws'),
+    resolveBinaryPath: () => '/mock/agy',
+    getCachedModels: () => ({ ...cachedModelsState }),
+    listModels: () => Promise.resolve([{ id: 'gemini-3-flash', label: 'Gemini 3 Flash' }]),
+    isBusy: () => Boolean(pendingSend),
+    getConversationId: (characterId = DEFAULT_CHARACTER_KEY) =>
+      conversationIds.get(characterId) || null,
+    resetConversation: (characterId) => {
+      if (characterId) {
+        conversationIds.delete(characterId);
+      } else {
+        conversationIds.clear();
+      }
+    },
+    cancelCurrent: () => {
+      if (!pendingSend) return false;
+      cancelCount += 1;
+      const err = new Error('cancelled');
+      err.code = 'CANCELLED';
+      const reject = pendingSend.reject;
+      pendingSend = null;
+      reject(err);
+      return true;
+    },
+    dispose: () => {},
+    sendMessage: (text, opts = {}) => {
+      const charId = opts.characterId || DEFAULT_CHARACTER_KEY;
+      return new Promise((resolve, reject) => {
+        pendingSend = { text, opts, charId, resolve, reject };
+      });
+    },
+  };
+
+  const mainPath = path.join(PROJECT_ROOT, 'electron', 'pet-main.cjs');
+  const originalLoad = Module._load;
+  const originalArgv = process.argv.slice();
+  const prevSigterm = process.listeners('SIGTERM');
+  const prevSigint = process.listeners('SIGINT');
+
+  delete require.cache[mainPath];
+  process.argv = [
+    process.argv[0],
+    mainPath,
+    '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+  ];
+
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'electron') return mockElectron;
+    if (request === 'koffi') throw new Error('koffi disabled in test');
+    if (request === './petAgyClient.cjs' && parent?.filename === mainPath) {
+      return { createPetAgyClient: () => fakeAgyClient };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    require(mainPath);
+    // Wait a tick for app.whenReady().then(...) to finish setupIpc + window creation
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const petWin = createdWindows.find((w) => w._kind === 'pet');
+    const chatWin = createdWindows.find((w) => w._kind === 'chat');
+    assert.ok(petWin, 'Expected pet window');
+    assert.ok(chatWin, 'Expected chat window');
+
+    const chatEvent = { sender: chatWin.webContents };
+
+    // 0. Before any character pack is synced: tooltip is neutral, chat reports hasCharacter=false, send is rejected
+    assert.equal(trayTooltips[0], 'デスクトップペット');
+    const emptyChatState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(emptyChatState.hasCharacter, false);
+    assert.equal(emptyChatState.characterId, '');
+    assert.equal(emptyChatState.characterName, 'デスクトップペット');
+    const emptySendRes = await ipcHandlers.get('pet-chat:send')(chatEvent, '未配置テスト');
+    assert.equal(emptySendRes.ok, false);
+    assert.match(emptySendRes.error || '', /キャラクターパック/);
+    assert.equal(pendingSend, null);
+
+    // Sync arbitrary custom characters (alpha with localized names + beta without names) from pet renderer
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      {
+        characterId: 'alpha-pack',
+        characters: [
+          {
+            id: 'alpha-pack',
+            name: 'アルファちゃん',
+            names: { ja: 'アルファちゃん', en: 'Alpha-chan' },
+            rigUrl: './characters/alpha-pack/rig.json',
+          },
+          { id: 'beta-pack', name: 'ベータさん', rigUrl: './characters/beta-pack/rig.json' },
+        ],
+        webcamActive: false,
+        audioActive: false,
+      }
+    );
+    assert.equal(trayTooltips[trayTooltips.length - 1], 'アルファちゃん');
+
+    // 1. Start sending to alpha-pack, then switch active character to beta-pack while in-flight
+    const alphaSendPromise = ipcHandlers.get('pet-chat:send')(chatEvent, 'おはようアルファ');
+    await new Promise((r) => setImmediate(r));
+    assert.ok(pendingSend, 'Expected pending send for alpha-pack');
+    assert.equal(pendingSend.charId, 'alpha-pack');
+    assert.equal(pendingSend.opts.characterName, 'アルファちゃん');
+    assert.equal(pendingSend.opts.locale, 'ja');
+
+    // Concurrent send while busy returns code='BUSY' and localized message
+    const busyRes = await ipcHandlers.get('pet-chat:send')(chatEvent, '重ね送信');
+    assert.equal(busyRes.ok, false);
+    assert.equal(busyRes.code, 'BUSY');
+    assert.equal(busyRes.error, MAIN_MESSAGES.ja.errorBusy);
+
+    // Switch active character to beta-pack mid-flight
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      { characterId: 'beta-pack' }
+    );
+    assert.equal(trayTooltips[trayTooltips.length - 1], 'ベータさん');
+
+    const betaMidFlightState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(betaMidFlightState.hasCharacter, true);
+    assert.equal(betaMidFlightState.characterId, 'beta-pack');
+    assert.equal(betaMidFlightState.characterName, 'ベータさん');
+    assert.equal(betaMidFlightState.messages.length, 0);
+    assert.equal(betaMidFlightState.isBusy, true);
+    assert.equal(betaMidFlightState.busyCharacterId, 'alpha-pack');
+    assert.equal(betaMidFlightState.busyCharacterName, 'アルファちゃん');
+
+    // Resolve alpha-pack reply while beta-pack is active
+    conversationIds.set('alpha-pack', 'conv-alpha-1');
+    pendingSend.resolve({
+      reply: 'おはよう！今日もよろしくね！',
+      response: 'おはよう！今日もよろしくね！',
+      emotion: 'happy',
+      intensity: 0.9,
+      characterId: 'alpha-pack',
+    });
+    pendingSend = null;
+    const sendRes = await alphaSendPromise;
+    assert.equal(sendRes.ok, true);
+    assert.equal(sendRes.characterId, 'alpha-pack');
+
+    // beta-pack view must still have empty history (alpha-pack's reply must not leak into beta-pack)
+    const betaAfterReply = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(betaAfterReply.characterId, 'beta-pack');
+    assert.equal(betaAfterReply.messages.length, 0);
+    assert.equal(betaAfterReply.isBusy, false);
+
+    // Send a message to beta-pack so both characters have separate histories
+    const betaSendPromise = ipcHandlers.get('pet-chat:send')(chatEvent, 'ベータさんテスト');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend.opts.characterName, 'ベータさん');
+    conversationIds.set('beta-pack', 'conv-beta-1');
+    pendingSend.resolve({
+      reply: '了解です！',
+      response: '了解です！',
+      emotion: 'smug',
+      intensity: 0.7,
+      characterId: 'beta-pack',
+    });
+    pendingSend = null;
+    await betaSendPromise;
+
+    const betaPopulated = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(betaPopulated.messages.length, 2);
+    assert.equal(betaPopulated.messages[1].text, '了解です！');
+    assert.equal(betaPopulated.messages[1].emotion, 'smug');
+    assert.equal(betaPopulated.hasConversation, true);
+    assert.equal(betaPopulated.showEmotionBadge, false);
+    assert.deepEqual(betaPopulated.emotionLabels, EMOTION_LABELS_JA);
+
+    // Switch back to alpha-pack and verify alpha-pack's reply was stored in alpha-pack's history
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      { characterId: 'alpha-pack' }
+    );
+    const alphaState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(alphaState.characterId, 'alpha-pack');
+    assert.equal(alphaState.characterName, 'アルファちゃん');
+    assert.equal(alphaState.messages.length, 2);
+    assert.equal(alphaState.messages[0].text, 'おはようアルファ');
+    assert.equal(alphaState.messages[1].text, 'おはよう！今日もよろしくね！');
+    assert.equal(alphaState.messages[1].emotion, 'happy');
+    assert.equal(alphaState.hasConversation, true);
+
+    // Open settings window via context menu callback so settings IPC sender check succeeds
+    let settingsWin = createdWindows.find((w) => w._kind === 'settings');
+    if (!settingsWin) {
+      let capturedTemplate = null;
+      mockMenu.buildFromTemplate = (tpl) => {
+        capturedTemplate = tpl;
+        return { template: tpl, popup() {} };
+      };
+      ipcListeners.get('pet:show-context-menu')({ sender: petWin.webContents });
+      const openSettingsItem = capturedTemplate.find((item) => item.label === '設定...');
+      assert.ok(openSettingsItem, 'Expected 設定... context menu item');
+      openSettingsItem.click();
+      settingsWin = createdWindows.find((w) => w._kind === 'settings');
+    }
+    assert.ok(settingsWin, 'Expected settings window to be created');
+    const settingsEvent = { sender: settingsWin.webContents };
+
+    // Verify new IPC shape: personaPresets (5) + defaultPresetId, no personaCatalog
+    const settingsSnapshot = ipcHandlers.get('pet-settings:get-state')(settingsEvent);
+    assert.equal(settingsSnapshot.personaCatalog, undefined);
+    assert.equal(settingsSnapshot.defaultPresetId, DEFAULT_PRESET_ID);
+    assert.deepEqual(settingsSnapshot.personaPresets, getPersonaPresets());
+    assert.deepEqual(settingsSnapshot.availableCharacters, [
+      { id: 'alpha-pack', name: 'アルファちゃん' },
+      { id: 'beta-pack', name: 'ベータさん' },
+    ]);
+
+    // Reject invalid / forbidden characterIds in pet-settings:set-persona
+    assert.equal(
+      ipcHandlers.get('pet-settings:set-persona')(settingsEvent, '__proto__', { presetId: 'cool' }).ok,
+      false
+    );
+    assert.equal(
+      ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'constructor', { presetId: 'cool' }).ok,
+      false
+    );
+    assert.equal(
+      ipcHandlers.get('pet-settings:set-persona')(settingsEvent, '   ', { presetId: 'cool' }).ok,
+      false
+    );
+
+    // 2. Toggle showEmotionBadge ON -> immediately reflected in pet-chat:state
+    chatBroadcasts.length = 0;
+    const badgeRes = ipcHandlers.get('pet-settings:set-show-emotion-badge')(settingsEvent, true);
+    assert.equal(badgeRes.ok, true);
+    assert.equal(badgeRes.state.chatUi.showEmotionBadge, true);
+    assert.ok(chatBroadcasts.length >= 1);
+    assert.equal(chatBroadcasts[chatBroadcasts.length - 1].showEmotionBadge, true);
+
+    // 3. While alpha-pack is sending in-flight, changing beta-pack persona must reset ONLY beta-pack
+    //    and must NOT cancel alpha-pack's in-flight request!
+    const inFlightAlpha = ipcHandlers.get('pet-chat:send')(chatEvent, '進行中テスト');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend?.charId, 'alpha-pack');
+
+    const personaRes = ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'beta-pack', {
+      presetId: 'cool',
+      customInstruction: '箇条書きで答えてください。',
+    });
+    assert.equal(personaRes.ok, true);
+    assert.equal(personaRes.conversationReset, true);
+    assert.equal(cancelCount, 0, 'Changing beta-pack persona must not cancel alpha-pack request');
+    assert.equal(conversationIds.get('beta-pack'), undefined);
+    assert.equal(conversationIds.get('alpha-pack'), 'conv-alpha-1');
+
+    // Finish alpha-pack in-flight request cleanly
+    pendingSend.resolve({
+      reply: '完了したよ！',
+      response: '完了したよ！',
+      emotion: 'neutral',
+      intensity: 0.5,
+      characterId: 'alpha-pack',
+    });
+    pendingSend = null;
+    await inFlightAlpha;
+
+    // Verify beta-pack history was cleared while alpha-pack history remained intact
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      { characterId: 'beta-pack' }
+    );
+    const betaCleared = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(betaCleared.messages.length, 0);
+    assert.equal(betaCleared.hasConversation, false);
+
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      { characterId: 'alpha-pack' }
+    );
+    const alphaKept = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(alphaKept.messages.length, 4);
+    assert.equal(alphaKept.hasConversation, true);
+
+    // 4. Resetting active character (alpha-pack) clears alpha-pack only
+    await ipcHandlers.get('pet-chat:reset')(chatEvent);
+    const alphaResetState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(alphaResetState.messages.length, 0);
+    assert.equal(alphaResetState.hasConversation, false);
+    assert.ok(settingsBroadcasts.length >= 1);
+    assert.ok(petActivities.some((evt) => evt.phase === 'speaking' && evt.emotion === 'happy'));
+
+    // Sync back to 0 characters and confirm tooltip reverts to 'デスクトップペット'
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      { characterId: '', characters: [] }
+    );
+    assert.equal(trayTooltips[trayTooltips.length - 1], 'デスクトップペット');
+    const zeroAgain = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(zeroAgain.hasCharacter, false);
+    assert.equal(zeroAgain.characterId, '');
+
+    // 5. Sleep settings IPC: sender verification, persistence, and immediate pet:main-action delivery
+    const petEvent = { sender: petWin.webContents };
+    assert.equal(ipcHandlers.get('pet:get-settings')(chatEvent), null);
+    assert.equal(ipcHandlers.get('pet:get-settings')(settingsEvent), null);
+    assert.deepEqual(ipcHandlers.get('pet:get-settings')(petEvent), {
+      language: 'auto',
+      resolvedLanguage: 'ja',
+      sleep: { enabled: true, drowsyStartSeconds: 22 },
+    });
+
+    // Unauthorized sender and invalid/empty patches are rejected
+    assert.deepEqual(
+      ipcHandlers.get('pet-settings:set-sleep')(petEvent, { enabled: false }),
+      { ok: false, error: 'Unauthorized sender' }
+    );
+    assert.deepEqual(
+      ipcHandlers.get('pet-settings:set-sleep')(chatEvent, { enabled: false }),
+      { ok: false, error: 'Unauthorized sender' }
+    );
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, null), {
+      ok: false,
+      error: 'Invalid sleep patch',
+    });
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, {}), {
+      ok: false,
+      error: 'Empty sleep patch',
+    });
+
+    // Valid update persists to disk, broadcasts settings state, and notifies pet window immediately
+    settingsBroadcasts.length = 0;
+    petMainActions.length = 0;
+    const sleepRes = ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, {
+      enabled: false,
+      drowsyStartSeconds: 45,
+    });
+    assert.equal(sleepRes.ok, true);
+    assert.deepEqual(sleepRes.state.sleep, { enabled: false, drowsyStartSeconds: 45 });
+    assert.ok(settingsBroadcasts.length >= 1);
+    assert.deepEqual(settingsBroadcasts[settingsBroadcasts.length - 1].sleep, {
+      enabled: false,
+      drowsyStartSeconds: 45,
+    });
+    assert.deepEqual(petMainActions, [
+      {
+        type: 'sleep-settings-changed',
+        sleep: { enabled: false, drowsyStartSeconds: 45 },
+      },
+    ]);
+
+    // Subsequent pet:get-settings and persisted JSON file reflect normalized v4 settings
+    assert.deepEqual(ipcHandlers.get('pet:get-settings')(petEvent), {
+      language: 'auto',
+      resolvedLanguage: 'ja',
+      sleep: { enabled: false, drowsyStartSeconds: 45 },
+    });
+    const savedOnDisk = JSON.parse(
+      fs.readFileSync(path.join(tmpDir, 'pet-settings.json'), 'utf8')
+    );
+    assert.equal(savedOnDisk.schemaVersion, 4);
+    assert.equal(savedOnDisk.language, 'auto');
+    assert.deepEqual(savedOnDisk.sleep, { enabled: false, drowsyStartSeconds: 45 });
+
+    // Partial update preserves existing enabled=false and clamps out-of-range seconds
+    petMainActions.length = 0;
+    const sleepPartialRes = ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, {
+      drowsyStartSeconds: 9,
+    });
+    assert.equal(sleepPartialRes.ok, true);
+    assert.deepEqual(sleepPartialRes.state.sleep, { enabled: false, drowsyStartSeconds: 10 });
+    assert.deepEqual(petMainActions, [
+      {
+        type: 'sleep-settings-changed',
+        sleep: { enabled: false, drowsyStartSeconds: 10 },
+      },
+    ]);
+
+    // 6. Language switching IPC: immediate reflection across menus, tooltip, title, broadcasts,
+    //    names localization, modelsError localization, and preservation of active chat history/conversation
+    ipcListeners.get('pet:sync-tray')(
+      { sender: petWin.webContents },
+      {
+        characterId: 'alpha-pack',
+        characters: [
+          {
+            id: 'alpha-pack',
+            name: 'アルファちゃん',
+            names: { ja: 'アルファちゃん', en: 'Alpha-chan' },
+            rigUrl: './characters/alpha-pack/rig.json',
+          },
+          { id: 'beta-pack', name: 'ベータさん', rigUrl: './characters/beta-pack/rig.json' },
+        ],
+      }
+    );
+
+    // Populate a conversation on alpha-pack before switching language
+    const preLangSend = ipcHandlers.get('pet-chat:send')(chatEvent, '切り替え前のメッセージ');
+    await new Promise((r) => setImmediate(r));
+    conversationIds.set('alpha-pack', 'conv-keep-lang-1');
+    pendingSend.resolve({
+      reply: 'こんにちは！',
+      response: 'こんにちは！',
+      emotion: 'happy',
+      characterId: 'alpha-pack',
+    });
+    pendingSend = null;
+    await preLangSend;
+
+    // Simulate a cached ENOENT error on models to verify live re-translation on language switch
+    cachedModelsState = {
+      status: 'error',
+      models: [],
+      error: 'spawn agy ENOENT',
+      errorCode: 'ENOENT',
+      errorMeta: null,
+    };
+
+    // Unauthorized sender & invalid language are rejected
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-language')(petEvent, 'en'), {
+      ok: false,
+      error: 'Unauthorized sender',
+    });
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-language')(chatEvent, 'en'), {
+      ok: false,
+      error: 'Unauthorized sender',
+    });
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-language')(settingsEvent, 'fr'), {
+      ok: false,
+      error: 'Invalid language',
+    });
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-language')(settingsEvent, ' en '), {
+      ok: false,
+      error: 'Invalid language',
+    });
+
+    // Switch to 'en'
+    settingsBroadcasts.length = 0;
+    chatBroadcasts.length = 0;
+    petMainActions.length = 0;
+    const langEnRes = ipcHandlers.get('pet-settings:set-language')(settingsEvent, 'en');
+    assert.equal(langEnRes.ok, true);
+    assert.equal(langEnRes.state.language, 'en');
+    assert.equal(langEnRes.state.resolvedLanguage, 'en');
+    assert.deepEqual(langEnRes.state.personaPresets, getPersonaPresets('en'));
+    assert.deepEqual(langEnRes.state.availableCharacters, [
+      { id: 'alpha-pack', name: 'Alpha-chan' },
+      { id: 'beta-pack', name: 'ベータさん' },
+    ]);
+    assert.equal(langEnRes.state.modelsError, MAIN_MESSAGES.en.errorAgyNotFound);
+    assert.equal(settingsWin.getTitle(), MAIN_MESSAGES.en.settingsWindowTitle);
+    assert.equal(trayTooltips[trayTooltips.length - 1], 'Alpha-chan');
+    assert.ok(
+      lastTray.lastMenu.template.some((item) => item.label === MAIN_MESSAGES.en.menuSettings)
+    );
+    const switchSubmenu = lastTray.lastMenu.template.find(
+      (item) => item.label === MAIN_MESSAGES.en.menuSwitchCharacter
+    );
+    assert.ok(switchSubmenu, 'Expected localized Switch Character submenu');
+    assert.deepEqual(
+      switchSubmenu.submenu.map((item) => item.label),
+      ['Alpha-chan', 'ベータさん']
+    );
+    assert.deepEqual(petMainActions, [
+      { type: 'language-changed', language: 'en', resolvedLanguage: 'en' },
+    ]);
+    assert.equal(
+      chatBroadcasts[chatBroadcasts.length - 1].resolvedLanguage,
+      'en'
+    );
+    assert.equal(
+      chatBroadcasts[chatBroadcasts.length - 1].characterName,
+      'Alpha-chan'
+    );
+    assert.deepEqual(
+      chatBroadcasts[chatBroadcasts.length - 1].emotionLabels,
+      getEmotionLabels('en')
+    );
+
+    // Chat history & conversation_id MUST remain intact after language switch
+    const alphaEnState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(alphaEnState.messages.length, 2);
+    assert.equal(alphaEnState.hasConversation, true);
+    assert.equal(conversationIds.get('alpha-pack'), 'conv-keep-lang-1');
+
+    // Sending a message while in 'en' passes English characterName & locale='en'
+    const enFollowUp = ipcHandlers.get('pet-chat:send')(chatEvent, 'Hello in English');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend.opts.characterName, 'Alpha-chan');
+    assert.equal(pendingSend.opts.locale, 'en');
+    // Busy error while in 'en' is returned in English with code='BUSY'
+    const busyEnRes = await ipcHandlers.get('pet-chat:send')(chatEvent, 'second');
+    assert.equal(busyEnRes.ok, false);
+    assert.equal(busyEnRes.code, 'BUSY');
+    assert.equal(busyEnRes.error, MAIN_MESSAGES.en.errorBusy);
+    pendingSend.resolve({
+      reply: 'Hi there!',
+      response: 'Hi there!',
+      emotion: 'happy',
+      characterId: 'alpha-pack',
+    });
+    pendingSend = null;
+    await enFollowUp;
+
+    // Switch back to 'auto' with OS locale 'en-US' -> resolves to 'en', then 'ja-JP' -> resolves to 'ja'
+    mockOsLocale = 'en-US';
+    const langAutoEn = ipcHandlers.get('pet-settings:set-language')(settingsEvent, 'auto');
+    assert.equal(langAutoEn.ok, true);
+    assert.equal(langAutoEn.state.language, 'auto');
+    assert.equal(langAutoEn.state.resolvedLanguage, 'en');
+
+    mockOsLocale = 'ja-JP';
+    const langAutoJa = ipcHandlers.get('pet-settings:set-language')(settingsEvent, 'auto');
+    assert.equal(langAutoJa.ok, true);
+    assert.equal(langAutoJa.state.language, 'auto');
+    assert.equal(langAutoJa.state.resolvedLanguage, 'ja');
+    assert.equal(langAutoJa.state.modelsError, MAIN_MESSAGES.ja.errorAgyNotFound);
+    assert.equal(settingsWin.getTitle(), MAIN_MESSAGES.ja.settingsWindowTitle);
+    assert.equal(trayTooltips[trayTooltips.length - 1], 'アルファちゃん');
+    assert.deepEqual(ipcHandlers.get('pet:get-settings')(petEvent), {
+      language: 'auto',
+      resolvedLanguage: 'ja',
+      sleep: { enabled: false, drowsyStartSeconds: 10 },
+    });
+    if (process.platform === 'darwin') {
+      assert.ok(appMenus.length >= 3);
+    }
+  } finally {
+    mockApp.emit('before-quit');
+    for (const fn of process.listeners('SIGTERM')) {
+      if (!prevSigterm.includes(fn)) process.removeListener('SIGTERM', fn);
+    }
+    for (const fn of process.listeners('SIGINT')) {
+      if (!prevSigint.includes(fn)) process.removeListener('SIGINT', fn);
+    }
+    Module._load = originalLoad;
+    process.argv = originalArgv;
+    delete require.cache[mainPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('default app/tray icons exist and build-mac-pet-app resolves PET_APP_ICON with fallback & validation', async () => {
+  const {
+    APP_BUNDLE_NAME,
+    EXECUTABLE_NAME,
+    DISPLAY_NAME,
+    BUNDLE_ID,
+    USER_DATA_APP_NAME,
+    DEFAULT_APP_ICON_PNG,
+    resolveAppIconPath,
+  } = await import('../scripts/build-mac-pet-app.mjs');
+
+  assert.equal(APP_BUNDLE_NAME, '2DRigCompanion.app');
+  assert.equal(EXECUTABLE_NAME, '2DRigCompanion');
+  assert.equal(DISPLAY_NAME, '2D Rig Companion');
+  assert.equal(BUNDLE_ID, 'com.koto-memo-labo.2d-rig-companion');
+  assert.equal(USER_DATA_APP_NAME, '2d-rig-companion');
+
+  const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const appIconPath = path.join(PROJECT_ROOT, 'electron', 'app-icon.png');
+  const trayIconPath = path.join(PROJECT_ROOT, 'electron', 'tray-icon.png');
+
+  assert.equal(DEFAULT_APP_ICON_PNG, appIconPath);
+  assert.equal(fs.statSync(appIconPath).isFile(), true);
+  assert.equal(fs.statSync(trayIconPath).isFile(), true);
+  assert.deepEqual(fs.readFileSync(appIconPath).subarray(0, 8), pngMagic);
+  assert.deepEqual(fs.readFileSync(trayIconPath).subarray(0, 8), pngMagic);
+
+  // Unset or blank PET_APP_ICON falls back to electron/app-icon.png
+  assert.equal(resolveAppIconPath({ env: {}, projectRoot: PROJECT_ROOT }), appIconPath);
+  assert.equal(
+    resolveAppIconPath({ env: { PET_APP_ICON: '   ' }, projectRoot: PROJECT_ROOT }),
+    appIconPath
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-icon-resolve-'));
+  try {
+    const customPng = path.join(tmpDir, 'custom-icon.png');
+    fs.writeFileSync(customPng, pngMagic);
+
+    // Absolute path override
+    assert.equal(
+      resolveAppIconPath({ env: { PET_APP_ICON: customPng }, projectRoot: PROJECT_ROOT }),
+      customPng
+    );
+
+    // Relative path override
+    assert.equal(
+      resolveAppIconPath({
+        env: { PET_APP_ICON: 'custom-icon.png' },
+        projectRoot: PROJECT_ROOT,
+        cwd: tmpDir,
+      }),
+      customPng
+    );
+
+    // Nonexistent path throws
+    assert.throws(
+      () =>
+        resolveAppIconPath({
+          env: { PET_APP_ICON: path.join(tmpDir, 'missing.png') },
+          projectRoot: PROJECT_ROOT,
+        }),
+      /not found/i
+    );
+
+    // Directory path (non-file) throws
+    assert.throws(
+      () =>
+        resolveAppIconPath({
+          env: { PET_APP_ICON: tmpDir },
+          projectRoot: PROJECT_ROOT,
+        }),
+      /not a file/i
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

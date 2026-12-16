@@ -1,0 +1,74 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+function subscribe(channel, callback) {
+  const handler = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
+contextBridge.exposeInMainWorld('petAPI', {
+  setMousePassthrough(passthrough) {
+    ipcRenderer.send('pet:set-passthrough', Boolean(passthrough));
+  },
+  startDrag() {
+    ipcRenderer.send('pet:drag-start');
+  },
+  dragMove() {
+    ipcRenderer.send('pet:drag-move');
+  },
+  endDrag() {
+    ipcRenderer.send('pet:drag-end');
+  },
+  wheelZoom(deltaY) {
+    ipcRenderer.send('pet:wheel-zoom', Number(deltaY) || 0);
+  },
+  startResize() {
+    ipcRenderer.send('pet:resize-start');
+  },
+  resizeMove() {
+    ipcRenderer.send('pet:resize-move');
+  },
+  endResize() {
+    ipcRenderer.send('pet:resize-end');
+  },
+  resetBounds() {
+    ipcRenderer.send('pet:reset-bounds');
+  },
+  setVisible(visible) {
+    ipcRenderer.send('pet:set-visible', Boolean(visible));
+  },
+  setClickThroughLocked(locked) {
+    ipcRenderer.send('pet:set-locked', Boolean(locked));
+  },
+  showContextMenu() {
+    ipcRenderer.send('pet:show-context-menu');
+  },
+  closePet() {
+    ipcRenderer.send('pet:close');
+  },
+  syncTrayState(payload) {
+    ipcRenderer.send('pet:sync-tray', payload);
+  },
+  openChat() {
+    ipcRenderer.send('pet:open-chat');
+  },
+  getSettings() {
+    return ipcRenderer.invoke('pet:get-settings');
+  },
+  onCursorTick(cb) {
+    return subscribe('pet:cursor-tick', cb);
+  },
+  onGlobalInput(cb) {
+    return subscribe('pet:global-input', cb);
+  },
+  onMainAction(cb) {
+    return subscribe('pet:main-action', cb);
+  },
+  onChatActivity(cb) {
+    return subscribe('pet:chat-activity', cb);
+  },
+});
