@@ -26,7 +26,8 @@ assets-src/<pack-id>/
   ├── master.png                # Locked master front portrait
   ├── *.png                     # Split sheets / full-canvas RGBA part layers
   ├── build-pack.mjs            # Packager script importing scripts/rigkit/index.mjs
-  └── sanity.png                # Composited resting-pose visual check output
+  ├── sanity.png                # Composited resting-pose visual check output
+  └── qa/                       # Automated CLI visual QA outputs (contact_sheet.png, 01..16 PNGs, qa-report.json)
 ```
 
 **Reference Documents**:
@@ -101,18 +102,23 @@ Mandatory hidden-surface inpainting rules:
 - Create `src/characters/<pack-id>/pack.json` following [docs/character-pack-guide.md](../../../docs/character-pack-guide.md) and the pitfall checklist in [references/schema-and-qa-checklist.md](./references/schema-and-qa-checklist.md).
 - Verify all required fields: `schema: 1`, matching `id`, finite `order`, `accent`, `assetBase: "./characters/<pack-id>"`, `rig: "rig.json"`, non-empty `license`, non-empty `avatar.candidates` (e.g., `["avatar.png"]`), `render.bangsShadow` (`alpha` & `offsetY`), and both `"zh-CN"` and `"en"` in `i18n` (all 5 non-empty strings per locale).
 
-### Step 6 — Automated Validation & Live Web Studio QA
+### Step 6 — Automated Validation, CLI Visual QA & Live Web Studio Verification
 Run the standard verification suite from the repository root:
 
 ```bash
 npm run check:packs -- --require-packs
 npm run test:pet
 npm run build
-npm run dev
+npm run qa:pack -- --pack <pack-id>
 ```
 
-- Execute the live **Web Studio** visual QA protocol (expressions, vowel lip-sync, L/R symmetry, extreme poses `AngleX ±18°` / `AngleY ±12°` / `BodyAngleZ ±10°`, wireframe/pivots/bounds overlays, zero console errors) in [references/schema-and-qa-checklist.md](./references/schema-and-qa-checklist.md).
-- **Optional (environment-dependent)**: Capture automated Playwright screenshots into `assets-src/<pack-id>/`, and on macOS run `npm run build:pet:mac` to verify standalone desktop companion packaging.
+- **CLI-First Visual QA (`npm run qa:pack`)**:
+  - Serves the production `dist/` bundle via `vite preview` (requires `npm run build`; never falls back to `vite dev`) and drives local Chrome / Chromium (or `QA_BROWSER_PATH`) through `playwright-core` using `window.__studioQa` with automatic WebGL2 + stencil fallback (ANGLE/Metal or default -> SwiftShader -> graceful `skipped` exit with full child-process cleanup).
+  - Emits `assets-src/<pack-id>/qa/contact_sheet.png` (default 4×4 labeled grid), 16 individual shot PNGs (resting A-pose, **Wireframe** overlay, all 8 expression presets, `A` & `U`/`O` vowels, downward gaze + right wink, and extreme poses `AngleX ±18°` / `AngleY ±12°` / `BodyAngleZ ±10°` / arm sweep), and `qa-report.json` (0 console errors, 0 page errors, 0 failed asset requests, 0 blank frames).
+  - **Two-Stage Visual Inspection Protocol**: First inspect `assets-src/<pack-id>/qa/contact_sheet.png` as a whole to spot silhouettes, clipping, alignment, or expression anomalies; then zoom in and inspect individual shot PNGs only for cuts where missing parts, edge fringes, or visual artifacts are suspected.
+- **Interactive Web Studio QA Fallback / Deep Check**:
+  - If `npm run qa:pack` reports `SKIPPED` (for example in a restricted GPU sandbox or when no local Chrome/Chromium is available), or when investigating subtle motion/physics behavior, launch `npm run preview` (or `npm run dev`) and walk through the live **Web Studio** visual QA protocol (expressions, vowel lip-sync, L/R symmetry, extreme poses `AngleX ±18°` / `AngleY ±12°` / `BodyAngleZ ±10°`, **Wireframe** (`W`) overlay, zero console errors) in [references/schema-and-qa-checklist.md](./references/schema-and-qa-checklist.md).
+- **Optional (macOS only)**: Run `npm run build:pet:mac` to verify standalone desktop companion packaging.
 
 ## Non-Negotiable Quality Gates
 

@@ -37,7 +37,7 @@ Verify every item in `public/characters/<pack-id>/rig.json`:
 
 ---
 
-## 3. CLI Validation & Live Web Studio Visual QA Protocol
+## 3. CLI Validation, Automated Capture & Live Web Studio Visual QA Protocol
 
 ### A. Standard CLI Gates (Required)
 
@@ -51,14 +51,30 @@ npm run build
 
 All three commands must exit with code `0`.
 
-### B. Live Web Studio Visual QA (`npm run dev`, Required)
+### B. Automated CLI Visual QA (`npm run qa:pack`, Recommended First Pass)
 
-Launch `npm run dev`, open Web Studio in a browser, select the new pack, and walk through every check below:
+After `npm run build`, run the hybrid CLI capture runner against the built `dist/` bundle:
 
-1. **Canonical A-Pose Silhouette & Inspector Overlays**:
+```bash
+npm run qa:pack -- --pack <pack-id>
+```
+
+- **Delivery & Driver**: Serves `dist/` via `vite preview` (fails clearly with an `npm run build` prompt if `dist/` is missing—no automatic `vite dev` fallback) and drives local Chrome / Chromium (or `QA_BROWSER_PATH`) via `playwright-core` and `window.__studioQa`.
+- **3-Tier WebGL2 + Stencil Fallback**: Attempts hardware/default WebGL2 (`ANGLE/Metal` on macOS) → software `SwiftShader` → clean `SKIPPED` exit (code `0`, or code `2` with `--strict`) with guaranteed cleanup of browser and `vite preview` subprocesses.
+- **Outputs (`assets-src/<pack-id>/qa/`)**:
+  - `contact_sheet.png`: Default 4×4 labeled grid covering neutral A-pose, **Wireframe**, all 8 expressions, `A` and `U`/`O` (`mouth_pout`) vowels, downward gaze (`ParamEyeBallY = -1`) + right wink, extreme yaw (`±18°`), extreme pitch (`±12°`), body tilt (`±10°`), and arm sweep.
+  - `01_neutral.png` … `16_pitch_down_arms.png`: Individual transparent WebGL2 canvas captures.
+  - `qa-report.json`: Machine-readable verification summary (`consoleErrors`, `pageErrors`, `failedRequests`, `blankShots`, WebGL2 renderer & stencil bits).
+- **Visual Review Order**: First inspect `contact_sheet.png` across all 16 cuts; then open individual PNGs only for cuts that show suspected missing parts, clipping bleed, or seam defects.
+
+### C. Live Web Studio Visual QA (`npm run preview` / `npm run dev`)
+
+Run this checklist directly in Web Studio whenever `npm run qa:pack` is `SKIPPED` (e.g. no browser or GPU sandbox), or to verify live interactive physics/tracking:
+
+1. **Canonical A-Pose Silhouette & Wireframe Overlay**:
    - Compare the resting pose against `assets-src/<pack-id>/master.png`.
    - Confirm A-pose geometry: arms hang downward at `15°–30°` clear of the torso/skirt, both legs stand straight upright with level soles and a narrow inner gap, and eyes sit horizontally level (`|eyeLCenter[1] - eyeRCenter[1]| <= 3px`).
-   - Toggle **Wireframe**, **Pivots**, and **Bounds** overlays in Studio: confirm pivots sit at physical joints/roots and bounding boxes tightly wrap each part with no clipped edges.
+   - Toggle the **Wireframe** (`Mesh` / `W`) overlay in Studio: confirm mesh subdivision grids deform smoothly across joints/roots without tearing or clipped edges, and check individual part crops in the Layers inspector preview modal if any silhouette edge looks clipped.
 2. **Expressions & Translucent Over-Bangs Passes**:
    - Cycle through all **8 expression presets**: `default`, `happy`, `focused`, `amused`, `sleepy`, `shy`, `surprised`, `smug` (plus starry eyes if `*_starry` parts exist).
    - Confirm dynamic forehead bangs shadow (`render.bangsShadow`) appears cleanly inside `face_base` without double-shadow artifacts.
@@ -78,9 +94,9 @@ Launch `npm run dev`, open Web Studio in a browser, select the new pack, and wal
 6. **Zero Console & Network Errors**:
    - Open Browser DevTools: verify **0 console errors**, **0 WebGL warnings/errors**, and **0 failed (`404`) asset fetches**.
 
-### C. Optional Environment-Dependent Checks
+### D. Optional Environment-Dependent Checks
 
-- **Automated Playwright screenshots** *(optional)*: When Playwright is available in the local environment, capture screenshots across neutral, expression presets, and extreme angles into `assets-src/<pack-id>/` for regression comparison.
+- **Headless WebGL2 environment probe (`--probe-only`)**: Run `npm run qa:pack -- --probe-only` after `npm run build` to verify `vite preview` + Headless Chrome WebGL2/stencil support even with 0 character packs installed.
 - **macOS Desktop Companion build** *(optional, macOS only)*: Run `npm run build:pet:mac` and verify `release/2DRigCompanion.app` loads the new character pack cleanly.
 
 ---

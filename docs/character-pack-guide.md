@@ -656,10 +656,13 @@ npm run check:packs -- --require-packs
 npm run test:pet
 npm run build
 
-# 4. Inspect parts, pivots, bounds, and mesh wireframes live in Web Studio
+# 4. Run automated visual QA captures against dist/ (contact_sheet.png + 16 shots in assets-src/<pack-id>/qa/)
+npm run qa:pack -- --pack <pack-id>
+
+# 5. Inspect parts, expressions, and mesh wireframes live in Web Studio
 npm run dev
 
-# 5. Build standalone macOS Desktop Companion (release/2DRigCompanion.app)
+# 6. Build standalone macOS Desktop Companion (release/2DRigCompanion.app)
 npm run build:pet:mac
 ```
 

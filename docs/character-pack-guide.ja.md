@@ -656,10 +656,13 @@ npm run check:packs -- --require-packs
 npm run test:pet
 npm run build
 
-# 4. Web スタジオを起動してパーツ・ピボット・バウンズ・メッシュワイヤーフレームを目視確認
+# 4. dist/ に対して自動視覚 QA を実行（assets-src/<pack-id>/qa/ に contact_sheet.png と個別 PNG を出力）
+npm run qa:pack -- --pack <pack-id>
+
+# 5. Web スタジオを起動してパーツ・表情・メッシュワイヤーフレームを目視確認
 npm run dev
 
-# 5. macOS スタンドアロンアプリ（release/2DRigCompanion.app）をビルド
+# 6. macOS スタンドアロンアプリ（release/2DRigCompanion.app）をビルド
 npm run build:pet:mac
 ```
 

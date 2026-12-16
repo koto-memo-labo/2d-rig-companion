@@ -16,6 +16,7 @@ import {
 import {
   createDefaultParams,
   EXPRESSION_PRESETS,
+  VOWEL_PRESETS,
   type CharacterId,
   type FaceTrackingConfig,
   type IPhoneBridgeStatus,
@@ -360,6 +361,12 @@ export function App() {
   trackingModeRef.current = trackingMode;
   const targetCharacterIdRef = useRef(targetCharacterId);
   targetCharacterIdRef.current = targetCharacterId;
+  const shownCharacterIdRef = useRef(shownCharacterId);
+  shownCharacterIdRef.current = shownCharacterId;
+  const manifestRef = useRef(manifest);
+  manifestRef.current = manifest;
+  const loadErrorRef = useRef(loadError);
+  loadErrorRef.current = loadError;
   const trackingSourceRef = useRef(trackingSource);
   trackingSourceRef.current = trackingSource;
   const iphoneStatusRef = useRef(iphoneStatus);
@@ -792,10 +799,138 @@ export function App() {
         cursorTargetRef.current = { x, y };
       },
     };
+
+    win.__studioQa = {
+      getStatus: () => {
+        const curManifest = manifestRef.current;
+        return {
+          ready:
+            shownCharacterIdRef.current !== null &&
+            shownCharacterIdRef.current === targetCharacterIdRef.current &&
+            curManifest !== null &&
+            loadErrorRef.current === null,
+          targetCharacterId: targetCharacterIdRef.current,
+          shownCharacterId: shownCharacterIdRef.current,
+          installedPackIds: CHARACTER_PACKS.map((p) => p.id),
+          loadError: loadErrorRef.current,
+          partCount: curManifest?.parts.length ?? 0,
+          canvasWidth: curManifest?.canvasWidth ?? null,
+          canvasHeight: curManifest?.canvasHeight ?? null,
+          anchors: curManifest
+            ? {
+                headPivot: curManifest.headPivot,
+                neckPivot: curManifest.neckPivot,
+                eyeLCenter: curManifest.eyeLCenter,
+                eyeRCenter: curManifest.eyeRCenter,
+                mouthCenter: curManifest.mouthCenter,
+              }
+            : null,
+          capabilities: curManifest?.capabilities ?? EMPTY_CAPABILITIES,
+          webgl: rendererRef.current?.getContextInfo() ?? null,
+        };
+      },
+      selectCharacter: (id: CharacterId): boolean => {
+        const pack = findCharacterPack(id);
+        if (!pack) return false;
+        setTargetCharacterId(pack.id);
+        return true;
+      },
+      setPose: (opts?: {
+        reset?: boolean;
+        expressionId?: string;
+        vowelId?: VowelPreset['id'];
+        params?: Partial<ParamValues>;
+        renderOptions?: Partial<RenderOptions>;
+        physics?: Partial<PhysicsConfig>;
+        resetPhysics?: boolean;
+        settleSteps?: number;
+        inspectorOpen?: boolean;
+      }) => {
+        const cfg = opts ?? {};
+        trackingModeRef.current = 'manual';
+        setTrackingMode('manual');
+        targetExprRef.current = null;
+
+        if (cfg.reset) {
+          manualParamsRef.current = createDefaultParams();
+          setActiveExpressionId('default');
+          setActiveVowelId('REST');
+        }
+
+        if (cfg.expressionId) {
+          const preset = EXPRESSION_PRESETS.find((e) => e.id === cfg.expressionId);
+          if (preset) {
+            for (const [k, v] of Object.entries(preset.params)) {
+              if (typeof v === 'number') manualParamsRef.current[k as ParamId] = v;
+            }
+            setActiveExpressionId(preset.id);
+            setActiveVowelId(null);
+          }
+        }
+
+        if (cfg.vowelId) {
+          const vowel = VOWEL_PRESETS.find((v) => v.id === cfg.vowelId);
+          if (vowel) {
+            for (const [k, v] of Object.entries(vowel.params)) {
+              if (typeof v === 'number') manualParamsRef.current[k as ParamId] = v;
+            }
+            setActiveVowelId(vowel.id);
+          }
+        }
+
+        if (cfg.params) {
+          for (const [k, v] of Object.entries(cfg.params)) {
+            if (typeof v === 'number') manualParamsRef.current[k as ParamId] = v;
+          }
+        }
+
+        if (cfg.physics) {
+          const nextPhysics = { ...physicsConfigRef.current, ...cfg.physics };
+          physicsConfigRef.current = nextPhysics;
+          setPhysicsConfig(nextPhysics);
+        }
+
+        if (cfg.resetPhysics) {
+          physicsRef.current.reset();
+        }
+
+        if (cfg.renderOptions) {
+          const nextRender = { ...renderOptionsRef.current, ...cfg.renderOptions };
+          renderOptionsRef.current = nextRender;
+          setRenderOptions(nextRender);
+        }
+
+        if (typeof cfg.inspectorOpen === 'boolean') {
+          setInspectorOpen(cfg.inspectorOpen);
+        }
+
+        const steps = Math.max(1, Math.min(180, Math.floor(cfg.settleSteps ?? 1)));
+        let finalParams = liveParamsRef.current;
+        for (let i = 0; i < steps; i++) {
+          finalParams = physicsRef.current.update(
+            1 / 60,
+            manualParamsRef.current,
+            physicsConfigRef.current,
+            false
+          );
+        }
+        liveParamsRef.current = finalParams;
+        rendererRef.current?.render(finalParams, renderOptionsRef.current);
+        setUiParams({ ...finalParams });
+      },
+      captureCanvasDataUrl: (): string | null => {
+        if (!rendererRef.current) return null;
+        rendererRef.current.render(liveParamsRef.current, renderOptionsRef.current);
+        return rendererRef.current.captureSnapshot();
+      },
+      getParams: (): ParamValues => ({ ...liveParamsRef.current }),
+    };
+
     return () => {
       delete win.__studioDemo;
+      delete win.__studioQa;
     };
-  }, []);
+  }, [liveParamsRef, manualParamsRef, physicsRef]);
 
   const drawLandmarksOverlay = useCallback(
     (landmarks: Array<{ x: number; y: number; z: number }>, privacyMode: boolean) => {

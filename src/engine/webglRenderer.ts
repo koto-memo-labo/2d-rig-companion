@@ -2839,6 +2839,48 @@ export class Live2DWebGLRenderer {
     return this.canvas.toDataURL('image/png');
   }
 
+  public getContextInfo(): {
+    supported: boolean;
+    stencil: boolean;
+    stencilBits: number;
+    contextLost: boolean;
+    renderer: string | null;
+  } {
+    if (this.disposed) {
+      return {
+        supported: false,
+        stencil: false,
+        stencilBits: 0,
+        contextLost: true,
+        renderer: null,
+      };
+    }
+    const gl = this.gl;
+    const lost = this.contextLost || gl.isContextLost();
+    if (lost) {
+      return {
+        supported: true,
+        stencil: false,
+        stencilBits: 0,
+        contextLost: true,
+        renderer: null,
+      };
+    }
+    const attrs = gl.getContextAttributes();
+    const stencilBits = Number(gl.getParameter(gl.STENCIL_BITS) ?? 0);
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '')
+      : String(gl.getParameter(gl.RENDERER) ?? '');
+    return {
+      supported: true,
+      stencil: Boolean(attrs?.stencil) && stencilBits > 0,
+      stencilBits,
+      contextLost: false,
+      renderer: renderer || null,
+    };
+  }
+
   public dispose(): void {
     this.loadVersion++;
     this.disposed = true;
