@@ -37,8 +37,17 @@ function createMockChild({ autoExitOnSigterm = true, autoExitOnSigkill = true } 
   child.killed = false;
   child.signals = [];
 
+  // Mirror real ChildProcess behavior by keeping the event loop alive until close/error.
+  const keepAliveTimer = setTimeout(() => {}, 5000);
+  const clearKeepAlive = () => {
+    clearTimeout(keepAliveTimer);
+  };
+  child.once("close", clearKeepAlive);
+  child.once("error", clearKeepAlive);
+
   child.finish = (code = 0, signal = null) => {
     if (child.exitCode !== null || child.signalCode !== null) return;
+    clearKeepAlive();
     child.exitCode = code;
     child.signalCode = signal;
     child.emit('exit', code, signal);
