@@ -166,6 +166,7 @@ Generated or re-exported expression sheets commonly shift by **2–10 px** relat
    - **Clean `face_base`**: Remove eyes, brows, mouth, and overhanging hair completely and inpaint smooth skin tone underneath.
    - **Continuous `back_hair`**: Paint hair solidly behind the neck and shoulders so head yaw/sway never exposes empty space.
    - **Torso behind arms & side hair**: Inpaint torso clothing behind `arm_L`/`arm_R` and `hair_side_L`/`hair_side_R` so arm swing and hair sway reveal clean fabric.
+   - **Off-shoulder / layered sleeves**: When `arm_L`/`arm_R` sit behind `body_inner` or `jacket_torso` (off-shoulder tops, open hoodies/jackets), trim and taper the upper sleeve cap so it stays strictly inside the shoulder and collar contour—never protruding above bare shoulders or over `back_hair`—and place `pivotPx` at the exposed sleeve attachment root (inside the collar cuff) rather than high on the bare shoulder.
 
 ---
 

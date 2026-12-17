@@ -302,28 +302,28 @@ export class Live2DPhysicsEngine {
       );
       out.ParamRibbonSway = this.stageScratch[1];
 
-      // 3-Stage Tail S-Wave Pendulum (supports lively fast wag boost when head-patted!)
-      this.tailWagPhase += dt * (1.35 + tailWagBoost * 15.0);
+      // 3-Stage Tail S-Wave Pendulum (critically-damped frequency-tracking wag for smooth happy petting!)
+      this.tailWagPhase = (this.tailWagPhase + dt * (1.35 + tailWagBoost * 6.5)) % (Math.PI * 2);
       const aquaticWave =
-        Math.sin(this.tailWagPhase) * (0.14 + tailWagBoost * 0.62) +
-        Math.sin(this.elapsed * 0.68 + 1.1) * 0.06 * (1 - tailWagBoost * 0.7) +
-        (out.ParamBreath - 0.5) * 0.12;
+        Math.sin(this.tailWagPhase) * (0.14 + tailWagBoost * 0.32) +
+        Math.sin(this.elapsed * 0.68 + 1.1) * 0.05 * (1 - tailWagBoost * 0.7) +
+        (out.ParamBreath - 0.5) * 0.1;
       const tailGravityTarget =
-        ((-out.ParamBodyAngleZ / 12) * 0.72 + (-out.ParamBodyAngleX / 15) * 0.45) * clothMult +
+        ((-out.ParamBodyAngleZ / 12) * 0.62 + (-out.ParamBodyAngleX / 15) * 0.38) * clothMult +
         aquaticWave * (0.65 + 0.35 * clothMult);
       const tailImpulse =
-        (-vbx * 0.048 - vbz * 0.052) * 16 * clothMult +
-        extLateral * 1.3 * clothMult +
-        (tailWagBoost > 0.01 ? Math.cos(this.tailWagPhase) * tailWagBoost * 24 : 0);
+        (-vbx * 0.048 - vbz * 0.052) * 9.0 * clothMult +
+        extLateral * 0.95 * clothMult +
+        (tailWagBoost > 0.01 ? Math.cos(this.tailWagPhase) * tailWagBoost * 1.5 : 0);
       this.whaleTailChain.stepInto(
         dt,
         tailGravityTarget,
         tailImpulse,
-        kMult * (0.78 + tailWagBoost * 1.25),
-        dMult * (0.82 + tailWagBoost * 0.18),
+        kMult * (1.15 + tailWagBoost * 4.0),
+        dMult * (2.35 + tailWagBoost * 1.75),
         this.stageScratch
       );
-      out.ParamTailSway = Math.max(-1.2, Math.min(1.2, this.stageScratch[2]));
+      out.ParamTailSway = Math.max(-1.0, Math.min(1.0, this.stageScratch[2]));
     }
 
     this.prevAngleX = out.ParamAngleX;

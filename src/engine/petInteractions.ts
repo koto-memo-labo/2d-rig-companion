@@ -778,11 +778,13 @@ export class PetInteractionController {
       const b = this.dragBlend;
       const t = this.dragElapsed;
 
-      // Arms spread outward & flap at a cute, legible tempo (safe range ~0.11..0.44 rad -> zero shoulder seam!)
-      const flapL = Math.sin(t * 22.0);
-      const flapR = Math.sin(t * 22.0 + 0.85);
-      armFlailL = (0.27 + flapL * 0.16) * b;
-      armFlailR = (0.27 + flapR * 0.16) * b;
+      // Arms spread outward & flap at a cute, lively tempo within a rigid-shoulder-safe range (~0.02..0.25 rad)
+      const flapL = Math.sin(t * 24.0);
+      const flapR = Math.sin(t * 24.0 + 0.85);
+      armFlailL = (0.135 + flapL * 0.115) * b;
+      armFlailR = (0.135 + flapR * 0.115) * b;
+      working.ParamArmL = lerp(working.ParamArmL, 0, b);
+      working.ParamArmR = lerp(working.ParamArmR, 0, b);
 
       // Legs kick alternately (0..1 each, 180° out of phase -> cute バタバタ!)
       const kickWave = Math.sin(t * 25.0);

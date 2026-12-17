@@ -9,10 +9,12 @@ import {
 } from '../types/live2d';
 import { resolveCanvasPixelCoords } from '../types/petBridge';
 import {
+  advanceTailTravelPhase,
   evalBezierPath1D,
   evalClosedEyeTightDeltaY,
   evalClosedEyeTightScaleX,
   evalCubicWarpDeltaInto,
+  evalTailDeformOffsets,
 } from './bezierWarp';
 
 export interface PetMotionState {
@@ -748,6 +750,7 @@ export class Live2DWebGLRenderer {
   private skirtWarpDx = new Float32Array(16);
   private skirtWarpDy = new Float32Array(16);
   private warpOut = new Float32Array(2);
+  private tailDeformOut = new Float32Array(3);
   private tmpX = 0;
   private tmpY = 0;
   private lastParams = new Float32Array(PARAM_KEYS.length);
@@ -799,6 +802,8 @@ export class Live2DWebGLRenderer {
   private fMouthScaleY = 1;
   private fMouthShiftX = 0;
   private fTailTravelActive = false;
+  private tailTravelPhase = 0;
+  private lastTailTimeSec = -1;
   private fTimeSec = 0;
   private fEarTwitchL = 0;
   private fEarTwitchR = 0;
@@ -874,6 +879,8 @@ export class Live2DWebGLRenderer {
     this.lashThroughParts = [];
     this.browParts = [];
     this.anchors = null;
+    this.tailTravelPhase = 0;
+    this.lastTailTimeSec = -1;
     this.resetGlStateCache();
   };
 
@@ -1498,6 +1505,15 @@ export class Live2DWebGLRenderer {
       0.24 + this.fMouthOpen * 0.92 + this.fMouthFunnel * 0.24 - this.fMouthPucker * 0.16;
     this.fMouthShiftX = this.fMouthX * 7.5;
     this.fTailTravelActive = Math.abs(p.ParamTailSway) > 0.002 || this.fTailWagBoost > 0.002;
+    if (this.fTailTravelActive) {
+      const dtTail = this.lastTailTimeSec >= 0 ? timeSec - this.lastTailTimeSec : 0;
+      this.tailTravelPhase = advanceTailTravelPhase(
+        this.tailTravelPhase,
+        dtTail,
+        this.fTailWagBoost
+      );
+    }
+    this.lastTailTimeSec = timeSec;
 
     // 4. Shared 4x4 Bezier Warp Grids (computed once per deformed frame)
     this.faceWarpDx.fill(0);
@@ -1888,21 +1904,23 @@ export class Live2DWebGLRenderer {
           const proj =
             (x - tailSpine.rootX) * tailSpine.dirX + (y - tailSpine.rootY) * tailSpine.dirY;
           const s = Math.max(0, Math.min(1, proj / tailSpine.maxProj));
-          const wave1 = Math.sin(s * Math.PI * 1.15);
-          const sTip = Math.pow(s, 1.55);
-          const travelingWave = this.fTailTravelActive
-            ? Math.sin(s * Math.PI * 1.75 - timeSec * (2.1 + this.fTailWagBoost * 9.5)) *
-              (2.6 + Math.abs(p.ParamTailSway) * 5.5 + this.fTailWagBoost * 11.0) *
-              s
-            : 0;
-          const amp1 = (p.ParamTailSway * 22 + bx * 8.0) * wave1;
-          const amp2 = (p.ParamTailSway * 40 - bx * 10.0) * sTip;
-          const dispPerp = amp1 + amp2 + travelingWave;
-          const dispSpine = -Math.abs(p.ParamTailSway) * 6.5 * sTip + (breath - 0.5) * 3.5 * s;
+          evalTailDeformOffsets(
+            s,
+            p.ParamTailSway,
+            bx,
+            bzRad,
+            breath,
+            this.fTailWagBoost,
+            this.tailTravelPhase,
+            this.fTailTravelActive,
+            this.tailDeformOut
+          );
+          const dispPerp = this.tailDeformOut[0];
+          const dispSpine = this.tailDeformOut[1];
+          const rotBase = this.tailDeformOut[2];
 
           x += tailSpine.perpX * dispPerp + tailSpine.dirX * dispSpine;
           y += tailSpine.perpY * dispPerp + tailSpine.dirY * dispSpine;
-          const rotBase = p.ParamTailSway * 0.14 - bzRad * 0.28 + bx * 0.06;
           this.rotate2DInPlace(
             x,
             y,
@@ -1924,9 +1942,13 @@ export class Live2DWebGLRenderer {
           const armFlail = (isLeftArm ? -this.fArmFlailL : this.fArmFlailR);
           const armV = Math.max(0, Math.min(1, (by0 - armTopY) / armH));
           const cuffWeight = Math.pow(armV, 1.65);
-          x += p.ParamRibbonSway * 9.5 * cuffWeight + armFlail * 11.0 * cuffWeight;
+          x += p.ParamRibbonSway * 9.5 * cuffWeight + armFlail * 15.0 * cuffWeight;
 
-          this.rotate2DInPlace(x, y, armShX, armShY, breathSwing + physicsSwing + manualSwing + armFlail);
+          const totalArmRot = Math.max(
+            -0.32,
+            Math.min(0.32, breathSwing + physicsSwing + manualSwing + armFlail)
+          );
+          this.rotate2DInPlace(x, y, armShX, armShY, totalArmRot);
           const armLocalX = this.tmpX - armShX;
           const armLocalY = this.tmpY - armShY;
 
@@ -2907,6 +2929,8 @@ export class Live2DWebGLRenderer {
     this.browParts = [];
     this.anchors = null;
     this.manifest = null;
+    this.tailTravelPhase = 0;
+    this.lastTailTimeSec = -1;
     this.resetGlStateCache();
   }
 }

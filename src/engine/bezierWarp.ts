@@ -143,6 +143,72 @@ export function evalClosedEyeTightScaleX(tight: number): number {
   return 1 - t * CLOSED_EYE_TIGHT_WIDTH_SHRINK;
 }
 
+export const TAIL_TRAVEL_MAX_DT = 0.05;
+export const TAIL_TRAVEL_BASE_FREQ = 2.0;
+export const TAIL_TRAVEL_BOOST_FREQ = 5.2;
+export const TAIL_MAX_DISP_PERP_PX = 38.0;
+export const TAIL_MAX_ROT_RAD = 0.14;
+const TWO_PI = Math.PI * 2;
+
+/**
+ * Advances the tail traveling-wave phase by integrating instantaneous angular frequency over dt.
+ * Eliminates FM phase jumps when tailWagBoost changes after long app uptime (high timeSec).
+ */
+export function advanceTailTravelPhase(
+  phase: number,
+  dtRaw: number,
+  tailWagBoostRaw: number
+): number {
+  const dt = !Number.isFinite(dtRaw) || dtRaw <= 0 ? 0 : dtRaw > TAIL_TRAVEL_MAX_DT ? TAIL_TRAVEL_MAX_DT : dtRaw;
+  const boost = tailWagBoostRaw <= 0 ? 0 : tailWagBoostRaw >= 1 ? 1 : tailWagBoostRaw;
+  const freq = TAIL_TRAVEL_BASE_FREQ + boost * TAIL_TRAVEL_BOOST_FREQ;
+  const next = phase + dt * freq;
+  return ((next % TWO_PI) + TWO_PI) % TWO_PI;
+}
+
+/**
+ * Evaluates clamped tail perpendicular displacement, spine offset, and root rotation angle
+ * into a preallocated 3-element Float32Array [dispPerp, dispSpine, rotBase].
+ */
+export function evalTailDeformOffsets(
+  sRaw: number,
+  tailSway: number,
+  bx: number,
+  bzRad: number,
+  breath: number,
+  tailWagBoostRaw: number,
+  travelPhase: number,
+  travelActive: boolean,
+  out: Float32Array
+): void {
+  const s = sRaw <= 0 ? 0 : sRaw >= 1 ? 1 : sRaw;
+  const boost = tailWagBoostRaw <= 0 ? 0 : tailWagBoostRaw >= 1 ? 1 : tailWagBoostRaw;
+  const wave1 = Math.sin(s * Math.PI * 1.15);
+  const sTip = Math.pow(s, 1.55);
+  const travelingWave = travelActive
+    ? Math.sin(s * Math.PI * 1.75 - travelPhase) *
+      (1.8 + Math.abs(tailSway) * 3.2 + boost * 4.2) *
+      s
+    : 0;
+  const amp1 = (tailSway * 14 + bx * 6.0) * wave1;
+  const amp2 = (tailSway * 24 - bx * 7.5) * sTip;
+  const rawDispPerp = amp1 + amp2 + travelingWave;
+  const dispPerp =
+    rawDispPerp < -TAIL_MAX_DISP_PERP_PX
+      ? -TAIL_MAX_DISP_PERP_PX
+      : rawDispPerp > TAIL_MAX_DISP_PERP_PX
+        ? TAIL_MAX_DISP_PERP_PX
+        : rawDispPerp;
+  const dispSpine = -Math.abs(tailSway) * 4.5 * sTip + (breath - 0.5) * 3.0 * s;
+  const rawRot = tailSway * 0.095 - bzRad * 0.2 + bx * 0.05;
+  const rotBase =
+    rawRot < -TAIL_MAX_ROT_RAD ? -TAIL_MAX_ROT_RAD : rawRot > TAIL_MAX_ROT_RAD ? TAIL_MAX_ROT_RAD : rawRot;
+
+  out[0] = dispPerp;
+  out[1] = dispSpine;
+  out[2] = rotBase;
+}
+
 /**
  * Live2D Cubism Physics3 Coupled Multi-Stage Pendulum Chain
  *

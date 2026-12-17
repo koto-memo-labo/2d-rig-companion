@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { createDefaultParams } from '../src/types/live2d.ts';
 import {
+  advanceTailTravelPhase,
   evalBezierPath1D,
   evalClosedEyeTightDeltaY,
   evalClosedEyeTightScaleX,
+  evalTailDeformOffsets,
+  TAIL_MAX_DISP_PERP_PX,
+  TAIL_MAX_ROT_RAD,
+  TAIL_TRAVEL_BASE_FREQ,
+  TAIL_TRAVEL_BOOST_FREQ,
 } from '../src/engine/bezierWarp.ts';
 import {
   classifyPetHitZone,
@@ -65,6 +71,9 @@ test('click reactions classify head vs body zones, play hop + landing squash, an
 
   for (let i = 0; i < 40; i++) {
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt: 0.02,
       nowMs: 100 + i * 20,
@@ -175,6 +184,9 @@ test('idle state performs single cat-ear twitch and occasional rhythmic sway', (
 
   for (let i = 0; i < 500; i++) {
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt: 0.03,
       nowMs: i * 30,
@@ -203,6 +215,8 @@ test('drag flail closes eyes tightly with worried brows, loops "い→あー" mo
   let sawPanicParticle = false;
   let maxArmL = 0;
   let maxArmR = 0;
+  let minArmLSteady = Infinity;
+  let minArmRSteady = Infinity;
   let sawAlternatingKick = false;
   let maxBodySwing = 0;
   let sawEyeClosedNonSmiling = false;
@@ -219,6 +233,9 @@ test('drag flail closes eyes tightly with worried brows, loops "い→あー" mo
     // Move rapidly to the right to drive drag-velocity body swing
     ctrl.updateDragScreenPosition(500 + i * 18, 400, nowMs);
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt,
       nowMs,
@@ -242,6 +259,12 @@ test('drag flail closes eyes tightly with worried brows, loops "い→あー" mo
 
     // After dragBlend settles (t >= 0.30s -> i >= 12), assert steady-state expression & collect cycle 2 (t = 1.20..2.40s)
     if (i >= 16) {
+      minArmLSteady = Math.min(minArmLSteady, res.motion.armFlailL);
+      minArmRSteady = Math.min(minArmRSteady, res.motion.armFlailR);
+      assert.ok(
+        Math.abs(p.ParamArmL) < 0.02 && Math.abs(p.ParamArmR) < 0.02,
+        `expected drag to attenuate ParamArmL/R toward 0, got L=${p.ParamArmL}, R=${p.ParamArmR}`
+      );
       assert.ok(p.ParamEyeLOpen < 0.05 && p.ParamEyeROpen < 0.05, 'expected non-smiling closed eyes');
       assert.equal(p.ParamEyeLSmile, 0, 'expected non-smiling eye smile L === 0');
       assert.equal(p.ParamEyeRSmile, 0, 'expected non-smiling eye smile R === 0');
@@ -283,8 +306,9 @@ test('drag flail closes eyes tightly with worried brows, loops "い→あー" mo
   assert.ok(sawAutoBlinkDisabled, 'expected allowAutoBlink = false during drag');
   assert.ok(sawCheekAndGlow, 'expected blush and cat-ear glow during drag');
   assert.ok(sawPanicParticle, 'expected sweat/exclamation particles during drag');
-  assert.ok(maxArmL > 0.3 && maxArmL < 0.5, `expected safe outward arm flap L, got ${maxArmL}`);
-  assert.ok(maxArmR > 0.3 && maxArmR < 0.5, `expected safe outward arm flap R, got ${maxArmR}`);
+  assert.ok(maxArmL > 0.2 && maxArmL <= 0.26, `expected safe outward arm flap L, got ${maxArmL}`);
+  assert.ok(maxArmR > 0.2 && maxArmR <= 0.26, `expected safe outward arm flap R, got ${maxArmR}`);
+  assert.ok(minArmLSteady < 0.05 && minArmRSteady < 0.05, `expected lively full-range arm flap downstroke, got L=${minArmLSteady}, R=${minArmRSteady}`);
   assert.ok(sawAlternatingKick, 'expected alternating leg kicks');
   assert.ok(maxBodySwing > 5, `expected drag-velocity body swing, got ${maxBodySwing}`);
 
@@ -522,6 +546,9 @@ test('global input nod dips ParamAngleY smoothly, emits hair/ear physics impulse
 
   for (let i = 1; i <= 35; i++) {
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt: 0.02,
       nowMs: 1000 + i * 20,
@@ -740,6 +767,9 @@ test('chat reply nod animates cleanly, bypasses typing cooldown, and yields to d
   let sawVerticalImpulse = false;
   for (let i = 1; i <= 35; i++) {
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt: 0.02,
       nowMs: 1100 + i * 20,
@@ -1563,6 +1593,9 @@ test('head-pat reversals feed gentle velocities into Live2DPhysicsEngine without
     ctrl.recordHeadHoverMove(x, 102, true, nowMs);
 
     const p = createDefaultParams();
+    // Simulate active cursor-follow arm offsets that should decay cleanly to 0 during drag
+    p.ParamArmL = 0.22;
+    p.ParamArmR = -0.22;
     const res = ctrl.step(p, {
       dt,
       nowMs,
@@ -1851,5 +1884,161 @@ test('head-pat velocity normalization produces consistent sway across 33ms and 8
   assert.ok(
     Math.abs(r33.peakPosZ - rDup.peakPosZ) < 0.5 && Math.abs(r33.peakNegZ - rDup.peakNegZ) < 0.5,
     'sub-6ms duplicate events should be ignored without distorting sway peaks'
+  );
+});
+
+test('tail physics stays free of resonance spikes and rail slamming across tailWagBoost 0..1 and 0->1->0 petting transitions', () => {
+  const physicsCfg = {
+    enabled: true,
+    hairStiffness: 1.0,
+    hairDamping: 0.72,
+    eyeJellyIntensity: 1.15,
+    clothIntensity: 1.15,
+    earBounce: 1.1,
+    breathEnabled: true,
+    breathSpeed: 1.0,
+    breathAmp: 1.0,
+    autoBlink: false,
+    blinkInterval: 3.4,
+    ledPulse: false,
+  };
+
+  // 1. Steady-state sweep across boost 0..1 (including former 0.15..0.30 resonance zone)
+  const steadyPeaks = new Map();
+  for (const boost of [0.0, 0.15, 0.2, 0.3, 0.45, 0.6, 0.8, 1.0]) {
+    const phys = new Live2DPhysicsEngine();
+    let maxAbs = 0;
+    let maxDelta = 0;
+    let prev = 0;
+    for (let i = 0; i < 360; i++) {
+      const out = phys.update(1 / 60, createDefaultParams(), physicsCfg, false, {
+        tailWagBoost: boost,
+      });
+      const sway = out.ParamTailSway;
+      if (i >= 90) {
+        maxAbs = Math.max(maxAbs, Math.abs(sway));
+        maxDelta = Math.max(maxDelta, Math.abs(sway - prev));
+      }
+      prev = sway;
+    }
+    steadyPeaks.set(boost, maxAbs);
+    assert.ok(
+      maxAbs < 0.85,
+      `expected tail sway at boost=${boost} to avoid rail saturation (< 0.85), got ${maxAbs.toFixed(3)}`
+    );
+    assert.ok(
+      maxDelta < 0.1,
+      `expected smooth per-frame tail sway delta at boost=${boost} (< 0.10), got ${maxDelta.toFixed(3)}`
+    );
+  }
+
+  // Idle stays gentle, petting is lively, and boost=0.20 no longer spikes above boost=1.00
+  assert.ok(
+    steadyPeaks.get(0.0) < 0.35,
+    `expected gentle idle tail sway (< 0.35), got ${steadyPeaks.get(0.0).toFixed(3)}`
+  );
+  assert.ok(
+    steadyPeaks.get(1.0) > 0.5,
+    `expected lively petting tail wag (> 0.50), got ${steadyPeaks.get(1.0).toFixed(3)}`
+  );
+  assert.ok(
+    steadyPeaks.get(0.2) < steadyPeaks.get(1.0),
+    `expected no resonance spike at boost=0.20 (${steadyPeaks.get(0.2).toFixed(3)}) above boost=1.00 (${steadyPeaks.get(1.0).toFixed(3)})`
+  );
+
+  // 2. Full petting lifecycle: 0 -> 1 onset, vigorous rubbing, and 1 -> 0 fade-out
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  const phys = new Live2DPhysicsEngine();
+  let transitionMaxAbs = 0;
+  let transitionMaxDelta = 0;
+  let prevSway = 0;
+
+  for (let i = 0; i < 420; i++) {
+    const dt = 1 / 60;
+    const nowMs = 1000 + i * (1000 / 60);
+    if (i < 240) {
+      const rx = 160 + Math.sin(i * dt * Math.PI * 2 * 2.5) * 45;
+      ctrl.recordHeadHoverMove(rx, 100, true, nowMs);
+    }
+    const working = createDefaultParams();
+    const res = ctrl.step(working, {
+      dt,
+      nowMs,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    const out = phys.update(dt, working, physicsCfg, res.allowAutoBlink, res.physicsForces);
+    const sway = out.ParamTailSway;
+    transitionMaxAbs = Math.max(transitionMaxAbs, Math.abs(sway));
+    if (i > 0) {
+      transitionMaxDelta = Math.max(transitionMaxDelta, Math.abs(sway - prevSway));
+    }
+    prevSway = sway;
+  }
+
+  assert.ok(
+    transitionMaxAbs < 0.95,
+    `expected smooth 0->1->0 petting tail sway without rail hits (< 0.95), got ${transitionMaxAbs.toFixed(3)}`
+  );
+  assert.ok(
+    transitionMaxDelta < 0.11,
+    `expected smooth 0->1->0 petting tail delta (< 0.11), got ${transitionMaxDelta.toFixed(3)}`
+  );
+});
+
+test('tail traveling-wave phase accumulation prevents FM phase jumps at high uptime and clamps deformation safely', () => {
+  const dt = 1 / 60;
+  const maxAllowedPhaseStep = (TAIL_TRAVEL_BASE_FREQ + TAIL_TRAVEL_BOOST_FREQ) * dt + 1e-6;
+  const out = new Float32Array(3);
+
+  // Simulate long app uptime (timeSec = 120s) with rapid boost ramp 0 -> 1 -> 0
+  let phase = 0;
+  let lastTimeSec = 120.0;
+  let prevDispPerp = null;
+  let maxDispJump = 0;
+
+  for (let i = 0; i < 120; i++) {
+    const timeSec = 120.0 + (i + 1) * dt;
+    // Rapid ramp up over 0.3s, hold, then rapid ramp down (previously caused ~29px/frame FM jitter)
+    const boost = i < 18 ? i / 18 : i < 60 ? 1.0 : Math.max(0, 1 - (i - 60) / 24);
+    const nextPhase = advanceTailTravelPhase(phase, timeSec - lastTimeSec, boost);
+    const wrappedDelta = (nextPhase - phase + Math.PI * 2) % (Math.PI * 2);
+    assert.ok(
+      wrappedDelta <= maxAllowedPhaseStep,
+      `expected bounded phase step <= ${maxAllowedPhaseStep.toFixed(4)} rad at t=${timeSec.toFixed(2)}s, got ${wrappedDelta.toFixed(4)}`
+    );
+
+    evalTailDeformOffsets(1.0, 0.5, 0, 0, 0.5, boost, nextPhase, true, out);
+    if (prevDispPerp !== null) {
+      maxDispJump = Math.max(maxDispJump, Math.abs(out[0] - prevDispPerp));
+    }
+    prevDispPerp = out[0];
+    phase = nextPhase;
+    lastTimeSec = timeSec;
+  }
+
+  assert.ok(
+    maxDispJump < 3.5,
+    `expected smooth traveling-wave displacement at high uptime (< 3.5px/frame), got ${maxDispJump.toFixed(2)}px`
+  );
+
+  // Extreme dt hitch (2.0s frame drop) must be clamped to TAIL_TRAVEL_MAX_DT (0.05s)
+  const hitchedPhase = advanceTailTravelPhase(0, 2.0, 1.0);
+  const expectedMaxHitch = (TAIL_TRAVEL_BASE_FREQ + TAIL_TRAVEL_BOOST_FREQ) * 0.05 + 1e-6;
+  assert.ok(
+    hitchedPhase <= expectedMaxHitch,
+    `expected extreme dt hitch to clamp phase step <= ${expectedMaxHitch.toFixed(4)}, got ${hitchedPhase.toFixed(4)}`
+  );
+
+  // Extreme inputs must clamp perpendicular displacement and root rotation within safe bounds
+  evalTailDeformOffsets(1.0, 3.0, 2.0, -2.0, 1.0, 1.0, 0, true, out);
+  assert.ok(
+    Math.abs(out[0]) <= TAIL_MAX_DISP_PERP_PX + 1e-6,
+    `expected dispPerp clamped within ±${TAIL_MAX_DISP_PERP_PX}, got ${out[0]}`
+  );
+  assert.ok(
+    Math.abs(out[2]) <= TAIL_MAX_ROT_RAD + 1e-6,
+    `expected rotBase clamped within ±${TAIL_MAX_ROT_RAD}, got ${out[2]}`
   );
 });
