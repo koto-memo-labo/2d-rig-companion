@@ -27,7 +27,7 @@
 
 | 機能名 | 概要 | 操作方法／トリガー | 備考（制約・前提条件） |
 | :--- | :--- | :--- | :--- |
-| **最前面＆全スペース表示** | 他アプリのフルスクリーン画面上や別仮想デスクトップ（Spaces）にも常時表示 | 自動（ペット本体・会話ウィンドウ生成／表示時） | macOS では `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` と `setAlwaysOnTop(true, 'status')` を適用。 |
+| **最前面＆全スペース表示** | 他アプリのフルスクリーン画面上や別仮想デスクトップ（Spaces）にも常時表示 | 自動（ペット本体・会話ウィンドウ生成／表示時） | macOS では `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })` に加え、IME 変換候補が背後に隠れないよう `'floating'` レベルでペット本体に `setAlwaysOnTop(true, 'floating', -1)`、会話ウィンドウに `setAlwaysOnTop(true, 'floating', 0)` を適用。 |
 | **ピクセル単位クリックスルー** | キャラクターの透明部分は背面アプリへクリック透過、不透明部分のみ操作受付 | カーソル移動（33ms 間隔のグローバル座標ポーリング＋Renderer 側ヒットテスト） | WebGL フレームバッファの alpha 値（閾値 `12`）で不透明判定（`isOpaqueAtClientPoint(x, y, 12)`）。ホバー中のみ右下リサイズグリップもヒット対象。 |
 | **クリックスルー固定（ロック）** | キャラクター上も含め完全クリック透過にし、作業の邪魔を防止 | トレイ／右クリックメニューのチェック、またはキャラ上で **`Option / Ctrl + 左クリック`** | ロック中は `setIgnoreMouseEvents(true)`（forward なし）。キャラ上で `Option` または `Ctrl` を押し続けると固定解除ガイドバッジを表示し一時的にクリック受付（`koffi` 経由の CoreGraphics 修飾キー監視が必要）。 |
 | **ドラッグ移動** | ペットウィンドウをデスクトップ上の任意位置へ移動 | キャラ上で左ドラッグ（移動距離 `5px` 以上で開始） | メインプロセスが 8ms 間隔で `screen.getCursorScreenPoint()` を追跡し移動。`koffi` で左ボタン離上も監視し、ウィンドウ外でのリリース漏れを防止。会話表示中は会話ウィンドウも追従。 |

@@ -455,7 +455,12 @@ function applyWindowShape(targetWin, boundsOverride) {
   }
 }
 
-function applyAlwaysOnTop(targetWin) {
+// Keep macOS windows at or below NSFloatingWindowLevel so macOS IME candidate
+// popups render above both windows, while keeping chatWin 1 level above win.
+const MAC_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL = -1;
+const MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL = 0;
+
+function applyAlwaysOnTop(targetWin, relativeLevel) {
   if (!targetWin || targetWin.isDestroyed()) return;
   if (isMac) {
     try {
@@ -466,7 +471,13 @@ function applyAlwaysOnTop(targetWin) {
     } catch {
       // Ignore on unsupported macOS versions
     }
-    targetWin.setAlwaysOnTop(true, 'status');
+    const resolvedRelativeLevel =
+      typeof relativeLevel === 'number'
+        ? relativeLevel
+        : targetWin === win
+          ? MAC_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL
+          : MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL;
+    targetWin.setAlwaysOnTop(true, 'floating', resolvedRelativeLevel);
   } else {
     targetWin.setAlwaysOnTop(true, 'screen-saver');
   }
@@ -607,7 +618,7 @@ function setWindowVisible(visible) {
     applyWin32FramelessFix(win, true);
     applyWindowShape(win);
     win.showInactive();
-    applyAlwaysOnTop(win);
+    applyAlwaysOnTop(win, MAC_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL);
     applyWin32FramelessFix(win, false);
     startCursorPolling();
   } else {
@@ -1218,7 +1229,7 @@ function createChatWindow() {
   });
 
   applyWindowBounds(chatWin, initialBounds);
-  applyAlwaysOnTop(chatWin);
+  applyAlwaysOnTop(chatWin, MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL);
 
   chatWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   chatWin.webContents.on('will-navigate', (event, url) => {
@@ -1273,7 +1284,7 @@ function openChatWindow() {
   if (!target || target.isDestroyed()) return;
 
   updateChatWindowPosition();
-  applyAlwaysOnTop(target);
+  applyAlwaysOnTop(target, MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL);
   if (isMac) {
     try {
       app.focus({ steal: true });
@@ -1283,7 +1294,7 @@ function openChatWindow() {
   }
   target.show();
   target.focus();
-  applyAlwaysOnTop(target);
+  applyAlwaysOnTop(target, MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL);
 
   if (!target.webContents.isDestroyed()) {
     if (target.webContents.isLoading()) {
@@ -2400,7 +2411,7 @@ function createPetWindow() {
   applyWin32FramelessFix(win, true);
   applyWindowBounds(win, initialBounds);
   applyWindowShape(win, initialBounds);
-  applyAlwaysOnTop(win);
+  applyAlwaysOnTop(win, MAC_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL);
   win.setIgnoreMouseEvents(true, { forward: true });
   currentPassthrough = true;
 
@@ -2410,7 +2421,7 @@ function createPetWindow() {
     applyWindowBounds(win, initialBounds);
     applyWindowShape(win, initialBounds);
     win.showInactive();
-    applyAlwaysOnTop(win);
+    applyAlwaysOnTop(win, MAC_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL);
     applyWin32FramelessFix(win, false);
     startCursorPolling();
     debugLog('ready-to-show');

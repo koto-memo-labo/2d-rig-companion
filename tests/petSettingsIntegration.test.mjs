@@ -492,6 +492,8 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
           ? 'settings'
           : 'pet';
       this._kind = kind;
+      this._alwaysOnTopCalls = [];
+      this._visibleOnAllWorkspacesCalls = [];
       this.webContents = new MockWebContents(kind);
       createdWindows.push(this);
     }
@@ -521,8 +523,12 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
       return { ...this._bounds };
     }
     setShape() {}
-    setVisibleOnAllWorkspaces() {}
-    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces(...args) {
+      this._visibleOnAllWorkspacesCalls.push(args);
+    }
+    setAlwaysOnTop(...args) {
+      this._alwaysOnTopCalls.push(args);
+    }
     setIgnoreMouseEvents() {}
     show() {
       this._visible = true;
@@ -728,6 +734,43 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     const chatWin = createdWindows.find((w) => w._kind === 'chat');
     assert.ok(petWin, 'Expected pet window');
     assert.ok(chatWin, 'Expected chat window');
+
+    // Verify always-on-top & workspace settings on creation, ready-to-show, show, and open-chat
+    petWin.emit('ready-to-show');
+    ipcListeners.get('pet:set-visible')({ sender: petWin.webContents }, true);
+    ipcListeners.get('pet:open-chat')({ sender: petWin.webContents });
+
+    if (process.platform === 'darwin') {
+      const expectedWorkspaceOpts = {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      };
+      assert.ok(petWin._visibleOnAllWorkspacesCalls.length >= 3);
+      for (const call of petWin._visibleOnAllWorkspacesCalls) {
+        assert.deepEqual(call, [true, expectedWorkspaceOpts]);
+      }
+      assert.ok(petWin._alwaysOnTopCalls.length >= 3);
+      for (const call of petWin._alwaysOnTopCalls) {
+        assert.deepEqual(call, [true, 'floating', -1]);
+      }
+      assert.ok(chatWin._visibleOnAllWorkspacesCalls.length >= 3);
+      for (const call of chatWin._visibleOnAllWorkspacesCalls) {
+        assert.deepEqual(call, [true, expectedWorkspaceOpts]);
+      }
+      assert.ok(chatWin._alwaysOnTopCalls.length >= 3);
+      for (const call of chatWin._alwaysOnTopCalls) {
+        assert.deepEqual(call, [true, 'floating', 0]);
+      }
+    } else {
+      assert.ok(petWin._alwaysOnTopCalls.length >= 3);
+      for (const call of petWin._alwaysOnTopCalls) {
+        assert.deepEqual(call, [true, 'screen-saver']);
+      }
+      assert.ok(chatWin._alwaysOnTopCalls.length >= 3);
+      for (const call of chatWin._alwaysOnTopCalls) {
+        assert.deepEqual(call, [true, 'screen-saver']);
+      }
+    }
 
     const chatEvent = { sender: chatWin.webContents };
 
@@ -1329,6 +1372,237 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     delete require.cache[mainPath];
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('pet-main always-on-top uses macOS floating relative levels (pet=-1, chat=0) and preserves non-macOS screen-saver', async () => {
+  const mainPath = path.join(PROJECT_ROOT, 'electron', 'pet-main.cjs');
+  const originalPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+
+  async function runForPlatform(targetPlatform) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `pet-aot-${targetPlatform}-`));
+    const createdWindows = [];
+    const ipcListeners = new Map();
+
+    class MockWebContents extends EventEmitter {
+      constructor() {
+        super();
+        this._destroyed = false;
+      }
+      isDestroyed() {
+        return this._destroyed;
+      }
+      isLoading() {
+        return false;
+      }
+      getURL() {
+        return 'http://127.0.0.1:5173/';
+      }
+      setWindowOpenHandler() {}
+      send() {}
+    }
+
+    class MockBrowserWindow extends EventEmitter {
+      constructor(opts = {}) {
+        super();
+        this._opts = opts;
+        this._destroyed = false;
+        this._visible = Boolean(opts.show);
+        this._bounds = { x: opts.x || 0, y: opts.y || 0, width: opts.width || 340, height: opts.height || 460 };
+        const preloadPath = opts.webPreferences?.preload || '';
+        this._kind = preloadPath.includes('chat')
+          ? 'chat'
+          : preloadPath.includes('settings')
+            ? 'settings'
+            : 'pet';
+        this._alwaysOnTopCalls = [];
+        this._visibleOnAllWorkspacesCalls = [];
+        this.webContents = new MockWebContents();
+        createdWindows.push(this);
+      }
+      isDestroyed() { return this._destroyed; }
+      isVisible() { return this._visible; }
+      isMinimized() { return false; }
+      isResizable() { return Boolean(this._opts.resizable); }
+      setResizable() {}
+      setTitle() {}
+      setBounds(b) { this._bounds = { ...b }; }
+      getBounds() { return { ...this._bounds }; }
+      setShape() {}
+      setVisibleOnAllWorkspaces(...args) { this._visibleOnAllWorkspacesCalls.push(args); }
+      setAlwaysOnTop(...args) { this._alwaysOnTopCalls.push(args); }
+      setIgnoreMouseEvents() {}
+      show() { this._visible = true; }
+      showInactive() { this._visible = true; }
+      hide() { this._visible = false; }
+      focus() {}
+      restore() {}
+      destroy() {
+        this._destroyed = true;
+        this.webContents._destroyed = true;
+      }
+      loadURL() { return Promise.resolve(); }
+    }
+    MockBrowserWindow.getFocusedWindow = () => null;
+
+    const mockApp = new EventEmitter();
+    mockApp.name = '2D Rig Companion';
+    mockApp.dock = { hide() {} };
+    mockApp.getLocale = () => 'ja-JP';
+    mockApp.requestSingleInstanceLock = () => true;
+    mockApp.getPath = () => tmpDir;
+    mockApp.whenReady = () => Promise.resolve();
+    mockApp.focus = () => {};
+    mockApp.quit = () => {};
+    mockApp.exit = () => {};
+
+    const mockElectron = {
+      app: mockApp,
+      BrowserWindow: MockBrowserWindow,
+      Menu: {
+        setApplicationMenu() {},
+        buildFromTemplate: () => ({ popup() {} }),
+      },
+      Tray: class extends EventEmitter {
+        setToolTip() {}
+        setContextMenu() {}
+        destroy() {}
+      },
+      dialog: { showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }) },
+      globalShortcut: { register: () => true, unregisterAll() {} },
+      ipcMain: {
+        handle() {},
+        on(channel, fn) { ipcListeners.set(channel, fn); },
+      },
+      nativeImage: {
+        createFromPath: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
+        createEmpty: () => ({ isEmpty: () => true }),
+      },
+      screen: {
+        getPrimaryDisplay: () => ({
+          bounds: { x: 0, y: 0, width: 1440, height: 900 },
+          workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        }),
+        getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }],
+        getDisplayMatching: () => ({
+          bounds: { x: 0, y: 0, width: 1440, height: 900 },
+          workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        }),
+        getDisplayNearestPoint: () => ({ bounds: { x: 0, y: 0, width: 1440, height: 900 } }),
+        getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+      },
+      session: {
+        defaultSession: {
+          setPermissionCheckHandler() {},
+          setPermissionRequestHandler() {},
+        },
+      },
+    };
+
+    const fakeAgyClient = {
+      workspaceDir: path.join(tmpDir, 'ws'),
+      resolveBinaryPath: () => '/mock/agy',
+      getCachedModels: () => ({ status: 'ready', models: [], error: null, errorCode: null, errorMeta: null }),
+      listModels: () => Promise.resolve([]),
+      isBusy: () => false,
+      getConversationId: () => null,
+      resetConversation() {},
+      cancelCurrent: () => false,
+      dispose() {},
+    };
+
+    const originalLoad = Module._load;
+    const originalArgv = process.argv.slice();
+    const prevSigterm = process.listeners('SIGTERM');
+    const prevSigint = process.listeners('SIGINT');
+
+    const mockDistDir = path.join(tmpDir, 'mock-dist');
+    fs.mkdirSync(mockDistDir, { recursive: true });
+    fs.writeFileSync(path.join(mockDistDir, 'index.html'), '<!doctype html>', 'utf8');
+
+    delete require.cache[mainPath];
+    Object.defineProperty(process, 'platform', { value: targetPlatform, configurable: true });
+    process.argv = [
+      process.argv[0],
+      mainPath,
+      '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+      `--dist=${mockDistDir}`,
+    ];
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === 'electron') return mockElectron;
+      if (request === 'koffi') throw new Error('koffi disabled in test');
+      if (request === './petAgyClient.cjs' && parent?.filename === mainPath) {
+        return { createPetAgyClient: () => fakeAgyClient };
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      require(mainPath);
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      const petWin = createdWindows.find((w) => w._kind === 'pet');
+      const chatWin = createdWindows.find((w) => w._kind === 'chat');
+      assert.ok(petWin && chatWin);
+
+      petWin.emit('ready-to-show');
+      ipcListeners.get('pet:set-visible')({ sender: petWin.webContents }, true);
+      ipcListeners.get('pet:open-chat')({ sender: petWin.webContents });
+
+      return { petWin, chatWin };
+    } finally {
+      mockApp.emit('before-quit');
+      for (const fn of process.listeners('SIGTERM')) {
+        if (!prevSigterm.includes(fn)) process.removeListener('SIGTERM', fn);
+      }
+      for (const fn of process.listeners('SIGINT')) {
+        if (!prevSigint.includes(fn)) process.removeListener('SIGINT', fn);
+      }
+      Module._load = originalLoad;
+      process.argv = originalArgv;
+      if (originalPlatformDesc) {
+        Object.defineProperty(process, 'platform', originalPlatformDesc);
+      }
+      delete require.cache[mainPath];
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+
+  // macOS: floating level with pet=-1, chat=0, plus visibleOnFullScreen workspace option
+  const mac = await runForPlatform('darwin');
+  assert.deepEqual(mac.petWin._alwaysOnTopCalls, [
+    [true, 'floating', -1],
+    [true, 'floating', -1],
+    [true, 'floating', -1],
+  ]);
+  assert.deepEqual(mac.chatWin._alwaysOnTopCalls, [
+    [true, 'floating', 0],
+    [true, 'floating', 0],
+    [true, 'floating', 0],
+  ]);
+  assert.deepEqual(mac.petWin._visibleOnAllWorkspacesCalls[0], [
+    true,
+    { visibleOnFullScreen: true, skipTransformProcessType: true },
+  ]);
+  assert.deepEqual(mac.chatWin._visibleOnAllWorkspacesCalls[0], [
+    true,
+    { visibleOnFullScreen: true, skipTransformProcessType: true },
+  ]);
+
+  // Non-macOS (Windows): preserves 'screen-saver' level and skips macOS workspace API
+  const win32 = await runForPlatform('win32');
+  assert.deepEqual(win32.petWin._alwaysOnTopCalls, [
+    [true, 'screen-saver'],
+    [true, 'screen-saver'],
+    [true, 'screen-saver'],
+  ]);
+  assert.deepEqual(win32.chatWin._alwaysOnTopCalls, [
+    [true, 'screen-saver'],
+    [true, 'screen-saver'],
+    [true, 'screen-saver'],
+  ]);
+  assert.equal(win32.petWin._visibleOnAllWorkspacesCalls.length, 0);
+  assert.equal(win32.chatWin._visibleOnAllWorkspacesCalls.length, 0);
 });
 
 test('default app/tray icons exist and build-mac-pet-app resolves PET_APP_ICON with fallback & validation', async () => {
