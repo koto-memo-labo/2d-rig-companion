@@ -18,7 +18,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **ペット本体** | `?mode=pet`<br>[pet-preload.cjs](../electron/pet-preload.cjs) | 初期 `340×460` / 透過 / フレームレス / 影なし / `focusable: false` / 最前面 / `skipTaskbar: true` | 2D リグキャラクターとパーティクルを描画する常駐ウィンドウ。起動時は非フォーカス表示（`showInactive()`）。 | `resizable: false`（リサイズ時は macOS のみ一時的に `setResizable(true)` 経由で変更）。`backgroundThrottling: false`。キャラパック 0 件時はセットアップ案内カードを表示。 |
 | **独立オーバーレイ会話** | `?mode=chat`<br>[pet-chat-preload.cjs](../electron/pet-chat-preload.cjs) | 固定 `320×300` / 透過 / フレームレス / 影なし / `focusable: true` / 最前面 / `skipTaskbar: true` | すりガラス調の吹き出し UI で AI 会話を実行。起動時に事前生成（非表示）し、開く際にペット位置へ追従配置してフォーカス取得。 | 閉じる操作（`×` / `Esc` / ウィンドウクローズ）は破棄せず `hide()` で履歴と状態を維持。 |
-| **独立設定ウィンドウ** | `?mode=settings`<br>[pet-settings-preload.cjs](../electron/pet-settings-preload.cjs) | 初期 `680×540`（最小 `540×420`） / 標準フレーム / 不透明 / リサイズ可 / `alwaysOnTop: false` | 一般（表示言語・居眠り）・AI / モデル・キャラクター（汎用性格プリセット・追加指示・感情バッジ）・ワークスペース案内を管理するネイティブ調設定画面。 | OS のライト／ダーク外観（`prefers-color-scheme`）に自動追従。ウィンドウタイトルは日英対応（`2D Rig Companion 設定` / `2D Rig Companion Settings`）。閉じると破棄し次回再生成。 |
+| **独立設定ウィンドウ** | `?mode=settings`<br>[pet-settings-preload.cjs](../electron/pet-settings-preload.cjs) | 初期 `680×540`（最小 `540×420`） / 標準フレーム / 不透明 / リサイズ可 / `alwaysOnTop: false` | 一般（表示言語・居眠り）・AI / モデル・キャラクター（汎用性格プリセット・キャラクターの容姿テキスト（編集・自動生成）・追加指示・感情バッジ）・ワークスペース案内を管理するネイティブ調設定画面。 | OS のライト／ダーク外観（`prefers-color-scheme`）に自動追従。ウィンドウタイトルは日英対応（`2D Rig Companion 設定` / `2D Rig Companion Settings`）。閉じると破棄し次回再生成。 |
 
 - **共通セキュリティ設定**（[pet-main.cjs](../electron/pet-main.cjs)）: 全ウィンドウで `contextIsolation: true`、`nodeIntegration: false`、`setWindowOpenHandler` は常に `deny`、`will-navigate` はローカルオリジン（`allowedOrigin` / `localhost` / `127.0.0.1` / `::1`）以外をブロック。
 - **スタンドアロン静的配信**（[petStaticServer.cjs](../electron/petStaticServer.cjs)）: `--url=` 未指定または `--standalone` 起動時、`127.0.0.1:0`（ループバック専用・エフェメラルポート）で `dist/` を配信。`GET`/`HEAD` のみ許可し、パストラバーサル（`..` / `\` / NULL バイト）を拒否。
@@ -62,6 +62,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 - **ローカライズ＆権限説明文字列**:
   - `Info.plist` に英語の `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` を設定し、`en.lproj/InfoPlist.strings` と `ja.lproj/InfoPlist.strings` に日英双方の表示名・カメラ／マイク権限説明を同梱。
 - **ネイティブ依存＆署名**: `default_app.asar` を除去して非 ASAR（`Contents/Resources/app/`）構成とし、`koffi`（`darwin_arm64` / `darwin_x64`）を `dlopen` 可能に同梱。`xattr -cr` 後に `koffi.node` と `.app` 全体を ad-hoc 署名（`codesign --force --deep --sign -`）。
+- **キャラクター元絵（`master.png`）の自動同梱**: ビルド時に `Contents/Resources/app/dist/characters/<id>/` に存在する各キャラクターパックについて、`assets-src/<id>/master.png` が実在する場合のみ `Contents/Resources/app/dist/characters/<id>/master.png` へ自動コピーして `.app` 内に同梱（存在しないパックはエラーにせずスキップ）。設定画面の「master.png から自動生成」時にスタンドアロン `.app` からそのまま参照可能。
 - **対話式ビルド＆配置ウィザード（`npm run build:app` / [build-app.mjs](../scripts/build-app.mjs)）**: `npm run build` と `scripts/build-mac-pet-app.mjs` を束ねる日英対応 CLI ラッパー。キャラクターパック＆`avatar.png` 自動検出、ビルド前パック整合性チェック、単一インスタンスロックを考慮した起動中プロセス終了確認、プレビュー起動（`open release/2DRigCompanion.app`）、`ditto` による `/Applications/2DRigCompanion.app` への安全なステージング置換（権限不足時は `~/Applications` へフォールバック）を提供し、`--dry-run` や `--yes` 非対話モードにも対応。
 
 ---
@@ -123,11 +124,12 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 ### キャラクター別会話管理・切替時の挙動
 
 - **完全分離管理**: `conversation_id`（`PetAgyClient._conversationIds`）と画面表示履歴（`chatMessagesByCharacter`）はいずれも **キャラクター ID ごとに独立した `Map`** で保持。
-- **初回ターンのペルソナ注入**: 対象キャラの `conversation_id` が未発行の初回ターンにのみ、`buildInitialTurnPrompt()` が解決済み表示言語（`ja` / `en`）に応じたキャラ設定・汎用プリセット・任意のカスタム指示・応答ルール（6 感情タグ選択・以降ターン維持）を付与して送信。2 ターン目以降は `--conversation <id>` でユーザー発言のみ送信して文脈継続。
+- **初回ターンのペルソナ注入**: 対象キャラの `conversation_id` が未発行の初回ターンにのみ、`buildInitialTurnPrompt()` が解決済み表示言語（`ja` / `en`）に応じたキャラ設定・汎用プリセット・容姿情報・任意のカスタム指示・応答ルール（6 感情タグ選択・以降ターン維持）を付与して送信。2 ターン目以降は `--conversation <id>` でユーザー発言のみ送信して文脈継続。
+  - **容姿テキストの 2 層フォールバック＆注入制御**: ユーザー設定の `personas.<characterId>.appearance`（文字列が保存されていれば優先、空文字 `""` なら明示的に無効化）→ 未設定時は `pack.json` の既定 `appearance` の順で実効値を解決。実効値が非空の場合のみ、初回プロンプトへ **`【自分の容姿】`**（英語時は `[My Appearance]`）セクションを自動注入し、「前提知識として把握し、毎回不自然に外見を語らず自然な場面でのみ言及すること」および「`[追加の指示]`（`[Additional Instructions]`）に見た目に関する上書き・補足がある場合はそちらを優先すること」を制御文として併記。
 - **送信中にキャラを切り替えた場合の挙動**:
   - `agy` 同時実行数は **アプリ全体で 1 件に排他制御** されるため、別キャラへ切り替えても入力欄は無効化され他キャラ応答中ステータスを表示、停止ボタンは引き続き利用可能。
   - 応答が返ると**元の送信キャラクターの履歴・`conversation_id`** に保存され、現在表示中のキャラと異なる場合はリグの頷き・感情・口パク演出はスキップされる（`evt.characterId !== characterIdRef.current`）。
-- **設定変更との連動**: 表示言語・モデル変更時は会話履歴・`conversation_id` を維持。性格プリセットまたは追加指示を変更した場合は**対象キャラクターのみ**会話履歴と `conversation_id` を自動リセット。
+- **設定変更との連動**: 表示言語・モデル変更時は会話履歴・`conversation_id` を維持。性格プリセット、**容姿テキストの実効値**、または追加指示を変更した場合は**対象キャラクターのみ**会話履歴と `conversation_id` を自動リセット。
 
 ### 構造化応答・6 感情 2D リグ連動・テキスト駆動口パク
 
@@ -170,8 +172,9 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **AI / モデル** | **モデル選択ラジオ一覧** | 実装済 | `CLI デフォルト（自動）`（`null`）または `agy models` で取得したモデル一覧から選択。選択即保存。 | 保存済みモデル ID が最新一覧に存在しない場合も「現在の設定値」バッジ付きで保持表示。変更しても進行中会話は維持。 |
 | | **一覧を再取得** | 実装済 | 右上ボタンで `agy models` を再実行し一覧とチャット画面表示を更新。 | アプリ起動時にも自動で事前取得（`prefetchAgyModels`）。失敗時はエラーバナー表示。 |
 | | **現在の選択モデル / 保存ステータス / `agy` パス表示** | 実装済 | 現在のモデル名・ID、保存状態バッジ、解決済み `agy` バイナリパス（コピー可）を表示。 | — |
-| **キャラクター** | **編集対象キャラタブ** | 実装済 | ローカル配置された全キャラクターパックをタブ切替して個別編集（0 件時は配置ガイドを表示）。 | 現在ペットに表示中のキャラに緑ドット、未保存の追加指示があるキャラに「未保存」バッジを表示。 |
+| **キャラクター** | **編集対象キャラタブ** | 実装済 | ローカル配置された全キャラクターパックをタブ切替して個別編集（0 件時は配置ガイドを表示）。 | 現在ペットに表示中のキャラに緑ドット、未保存の容姿テキストまたは追加指示があるキャラに「未保存」バッジを表示。 |
 | | **性格・口調プリセット** | 実装済 | ドロップダウンで選択即保存＋読み取り専用プレビュー（説明文・プロンプト全文、日英切替対応）を表示。 | 全キャラ共通の **汎用 5 プリセット**（既定 `friendly`）:<br>1. `friendly`: 親しみやすい相棒 / Friendly Companion<br>2. `polite`: 丁寧・おしとやか / Polite & Gentle<br>3. `tsundere`: ツンデレ / Tsundere<br>4. `cool`: クール・簡潔 / Cool & Concise<br>5. `playful`: お茶目・ゆるめ / Playful & Casual<br>変更時に対象キャラの進行中会話を自動リセット。 |
+| | **自分の容姿（外見テキスト）** | 実装済 | テキストエリアで確認・編集 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で空文字上書き（注入無効化）、`pack.json` 既定値がある場合は「**既定値に戻す**」でユーザー上書きを解除し既定値へ復帰。<br>「**`master.png` から自動生成**」ボタンで画像から外見要約ドラフトを自動生成。 | 上限 **300 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム、目安 150〜200 文字・箇条書き 3〜5 行）。「パック既定値」／「カスタム保存済み」バッジ表示。自動生成は ① `assets-src/<id>/master.png` → ② `.app` / `dist` 同梱 `dist/characters/<id>/master.png` → ③ ファイル選択ダイアログ（`png`/`jpg`/`jpeg`/`webp`）の順で画像を解決し、**ドラフト欄へ反映**（自動保存はせず確認・編集後に保存）。実効値の保存変更時に対象キャラの会話を自動リセット。 |
 | | **追加の指示（カスタム指示）** | 実装済 | テキストエリア入力 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で消去。 | 上限 **500 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム）。保存変更時に対象キャラの会話を自動リセット。 |
 | | **チャットに感情バッジを表示** | 実装済 | トグルスイッチ（初期 OFF）。切替即保存し、開いているチャット画面へ即時反映。 | 会話履歴はリセットされない。 |
 | **ワークスペース** | **現在の動作モード表示** | 実装済（表示のみ） | 専用隔離ワークスペース＋サンドボックス内で `agy` を実行している旨を案内。 | 設定変更 UI はなし。 |
@@ -191,6 +194,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
     - `chatUi.showEmotionBadge`: `boolean`（既定 `false`）
     - `personas.<characterId>.presetId`: `string`（汎用 5 プリセット ID。旧プリセット ID は自動マッピング、不正値は `friendly` へフォールバック）
     - `personas.<characterId>.customInstruction`: `string`（既定 `""`、最大 500 Unicode 文字）
+    - `personas.<characterId>.appearance`: `string`（任意・最大 **300 Unicode 文字**。文字列保存時はユーザー上書きとして優先され、`""` 指定で容姿注入を明示的に無効化。未設定または `null` パッチでキー削除時は `pack.json` の既定 `appearance` へフォールバック）
   - **マイグレーション＆安全性**:
     - v1 / v2 / v3 設定を読み込んだ場合、インメモリで v4 構造へ正規化補完し（旧プリセット ID 変換含む）、次回保存時に v4 として書き出す。
     - 未知のトップレベル／ネストフィールドおよび将来の高バージョン番号（`>= 4`）は前方互換のため保持しつつ、`__proto__` / `constructor` / `prototype` キーは除去。
@@ -222,8 +226,13 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 ### 既知の制約・設計上の仕様制限
 
 - **AI 会話の同時実行制御**: アプリ全体で同時に実行できる `agy` チャットリクエストは **1 件のみ**。応答待ち中は別キャラへ切り替えても新規送信不可（`Busy` 返却）。`agy models` も進行中 Promise を共有して多重起動を防止。
+- **容姿自動生成（単発画像解析）の動作制約**:
+  - 進行中チャットとは独立した単発サンドボックス実行（`--conversation` 不使用）のため、各キャラの会話履歴や `conversation_id` を汚染しない。ただし容姿自動生成リクエスト自体の同時実行は **1 件のみ**（重複実行時は `BUSY` 返却）。
+  - 対象画像（`png`/`jpg`/`jpeg`/`webp`）は実行直前に隔離ワークスペース `<userData>/pet-chat-workspace/.tmp-appearance-<timestamp>-<rand>/master<ext>` へ一時コピーして解析し、終了・エラー・キャンセル時の `finally` で一時ディレクトリを必ず削除。
+  - チャット同様、`--json-schema` 非対応エラー時は残りタイムアウトが十分であれば 1 回だけスキーマなしで自動リトライし、`structured_output.appearance` → `response` 内 JSON → プレーンテキストの 3 段階で抽出後 300 Unicode 文字以内に正規化。
 - **タイムアウトとプロセス強制終了**:
   - チャット応答: **90 秒**（`DEFAULT_CHAT_TIMEOUT_MS = 90_000`）。
+  - 容姿自動生成（画像解析）: **90 秒**（`DEFAULT_APPEARANCE_TIMEOUT_MS = 90_000`）。
   - モデル一覧取得: **30 秒**（`DEFAULT_MODELS_TIMEOUT_MS = 30_000`）。
   - キャンセル・タイムアウト・終了時は `SIGTERM` を送信し、**3 秒**（`DEFAULT_KILL_GRACE_MS = 3_000`）猶予後に未終了なら `SIGKILL`。
   - `--json-schema` 非対応時の自動リトライは、初回と合わせた残り時間が `500ms`（または指定タイムアウトの 25% の小さい方）未満ならスキップ。

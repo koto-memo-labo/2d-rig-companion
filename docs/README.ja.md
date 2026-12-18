@@ -20,7 +20,7 @@
 - **フレームレス透過オーバーレイ**: すべての操作スペース・フルスクリーンアプリ上に最前面表示。ピクセル単位のアルファ判定によるクリックスルーと `Option / Ctrl + 左クリック` でのクリックスルー固定に対応。
 - **ウィンドウ操作＆マルチディスプレイ対応**: 滑らかなドラッグ移動、比率固定リサイズ（ホイール／右下グリップ、`180px〜900px`）、マルチディスプレイ復帰検証・位置記憶（`userData/pet-bounds.json`）、明暗テーマへ自動追従する macOS テンプレートトレイアイコン。
 - **インタラクション＆物理演出**: 頭・体クリック反応、頭なでなで判定、ドラッグ持ち上げジタバタ、無操作時の居眠り／起床（`10〜60秒` で設定・無効化可）、2D パーティクル演出、グローバルカーソル追従、入力文字を取得しない CoreGraphics グローバル入力連動頷き。
-- **AI 会話オーバーレイ（Antigravity CLI `agy` 連携）**: `CommandOrControl+Shift+Space` またはダブルクリックで吹き出しチャットを表示。キャラ別独立会話管理、6 感情（ふつう／うれしい／照れ／びっくり／困った／ドヤ）構造化応答による表情・パーティクル連動、テキスト駆動ビゼーム口パク、汎用 5 性格プリセット（親しみやすい相棒・丁寧／おしとやか・ツンデレ・クール／簡潔・お茶目／ゆるめ）＋カスタム指示に対応。
+- **AI 会話オーバーレイ（Antigravity CLI `agy` 連携）**: `CommandOrControl+Shift+Space` またはダブルクリックで吹き出しチャットを表示。キャラ別独立会話管理、6 感情（ふつう／うれしい／照れ／びっくり／困った／ドヤ）構造化応答による表情・パーティクル連動、テキスト駆動ビゼーム口パク、汎用 5 性格プリセット（親しみやすい相棒・丁寧／おしとやか・ツンデレ・クール／簡潔・お茶目／ゆるめ）＋カスタム指示に加え、キャラクターの容姿自動認識（`pack.json` の既定 `appearance` 参照および設定画面からの画像自動生成・編集）に対応。
 - **日英バイリンガル UI ＆設定画面（`schemaVersion: 4`）**: 自動（OS 追従）／日本語／英語をメニュー・チャット・エラー表示・設定画面（一般／AI・モデル／キャラクター／ワークスペース案内）へ即時反映。
 
 ### Web スタジオ（`npm run dev`）
@@ -150,7 +150,7 @@ public/characters/<your-id>/
 
 ### AI エージェントスキルによる自動作成
 
-本リポジトリには、専用の AI エージェントスキル [`.agents/skills/create-character-pack/SKILL.md`](../.agents/skills/create-character-pack/SKILL.md) を同梱しています。パーツ分割（Tier 1 コア / Tier 2 リッチ）、`scripts/rigkit/index.mjs` を用いた `schema: 2` `rig.json` 生成、`schema: 1` `pack.json` 作成、および CLI / Web スタジオ検証までの一連の手順を、中間素材を `.gitignore` 済みの `assets-src/<pack-id>/` へ隔離したまま実行できます。
+本リポジトリには、専用の AI エージェントスキル [`.agents/skills/create-character-pack/SKILL.md`](../.agents/skills/create-character-pack/SKILL.md) を同梱しています。パーツ分割（Tier 1 コア / Tier 2 リッチ）、`master.png` からの容姿要約テキスト生成（`pack.json` の `appearance` へ保存）、`scripts/rigkit/index.mjs` を用いた `schema: 2` `rig.json` 生成、`schema: 1` `pack.json` 作成、および CLI / Web スタジオ検証までの一連の手順を、中間素材を `.gitignore` 済みの `assets-src/<pack-id>/` へ隔離したまま実行できます。
 
 AI コーディングエージェントへの呼び出し例:
 

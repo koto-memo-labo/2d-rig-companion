@@ -20,7 +20,7 @@ A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Compani
 - **Frameless Transparent Overlay**: Always-on-top across all Spaces and full-screen apps, with pixel-accurate click-through (alpha hit-testing) and `Option / Ctrl + Left Click` click-through lock.
 - **Window Ergonomics**: Smooth dragging, proportional scroll-wheel / corner-grip resizing (`180px–900px`), multi-display bounds validation & persistence (`userData/pet-bounds.json`), and a macOS menu bar template tray icon that automatically adapts to light/dark themes.
 - **Interactive Reactions & Physics**: Click reactions (head/body), head-pat detection, drag-lift struggle animation, idle drowsy/sleep cycle (configurable `10–60s` or off), 2D canvas particle effects, global cursor follow, and privacy-safe CoreGraphics global input nod (never reads typed characters).
-- **AI Chat Overlay (`agy` CLI)**: Floating chat bubble (`CommandOrControl+Shift+Space` or double-click) with per-character isolated conversations, 6-emotion structured responses (`neutral`, `happy`, `shy`, `surprised`, `troubled`, `smug`) driving facial expressions & particles, text-driven viseme lip-sync, and 5 character-neutral persona presets (`Friendly Companion`, `Polite & Gentle`, `Tsundere`, `Cool & Concise`, `Playful & Casual`) plus custom instructions.
+- **AI Chat Overlay (`agy` CLI)**: Floating chat bubble (`CommandOrControl+Shift+Space` or double-click) with per-character isolated conversations, 6-emotion structured responses (`neutral`, `happy`, `shy`, `surprised`, `troubled`, `smug`) driving facial expressions & particles, text-driven viseme lip-sync, 5 character-neutral persona presets (`Friendly Companion`, `Polite & Gentle`, `Tsundere`, `Cool & Concise`, `Playful & Casual`) plus custom instructions, and automatic character appearance awareness (default `pack.json` `appearance` plus image-based auto-generation and editing in Settings).
 - **Bilingual UI & Settings (`schemaVersion: 4`)**: Automatic / Japanese / English language switching across menus, chat overlay, error messages, and the native-styled Settings window (`General`, `AI / Models`, `Character`, and `Workspace` sandbox status).
 
 ### Web Studio (`npm run dev`)
@@ -150,7 +150,7 @@ For the complete `pack.json` / `rig.json` schema reference, part ID naming conve
 
 ### Creating a Pack with an AI Coding Agent
 
-This repository includes a dedicated agent skill at [`.agents/skills/create-character-pack/SKILL.md`](./.agents/skills/create-character-pack/SKILL.md) that guides AI coding agents through end-to-end 2D character rig creation—part decomposition (Tier 1 Core / Tier 2 Rich), `scripts/rigkit/index.mjs` packaging into `schema: 2` `rig.json`, `schema: 1` `pack.json` authoring, and full CLI/Web Studio QA—while keeping all scratch assets isolated under gitignored `assets-src/<pack-id>/`.
+This repository includes a dedicated agent skill at [`.agents/skills/create-character-pack/SKILL.md`](./.agents/skills/create-character-pack/SKILL.md) that guides AI coding agents through end-to-end 2D character rig creation—part decomposition (Tier 1 Core / Tier 2 Rich), concise appearance summary generation from `master.png` (saved to `pack.json`'s `appearance` field), `scripts/rigkit/index.mjs` packaging into `schema: 2` `rig.json`, `schema: 1` `pack.json` authoring, and full CLI/Web Studio QA—while keeping all scratch assets isolated under gitignored `assets-src/<pack-id>/`.
 
 Example prompts you can give your AI coding agent:
 
