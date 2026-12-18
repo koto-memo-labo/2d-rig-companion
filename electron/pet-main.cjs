@@ -975,6 +975,15 @@ function resolveEffectiveCharacterAppearance(characterId) {
   return findCharacterDefaultAppearance(key);
 }
 
+function isRegularFileSync(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return false;
+  try {
+    return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function findMasterImagePathForCharacter(characterId) {
   const key = normalizeCharacterId(characterId);
   if (!key) return null;
@@ -986,20 +995,41 @@ function findMasterImagePathForCharacter(characterId) {
   ) {
     return null;
   }
-  const candidateRoots = [path.resolve(__dirname, '..'), process.cwd()];
-  const seen = new Set();
-  for (const root of candidateRoots) {
-    if (!root || seen.has(root)) continue;
-    seen.add(root);
+
+  // Priority 1: Development workspace assets-src/<packId>/master.png
+  const devRoots = [path.resolve(__dirname, '..'), process.cwd()];
+  const seenDevRoots = new Set();
+  for (const root of devRoots) {
+    if (!root || seenDevRoots.has(root)) continue;
+    seenDevRoots.add(root);
     const candidate = path.join(root, 'assets-src', key, 'master.png');
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        return candidate;
-      }
-    } catch {
-      // Ignore filesystem errors on candidate paths
+    if (isRegularFileSync(candidate)) {
+      return candidate;
     }
   }
+
+  // Priority 2: Packaged .app / dist bundled dist/characters/<packId>/master.png
+  const distDirs = [
+    resolveDistDir(),
+    EXPLICIT_DIST_DIR ? path.resolve(EXPLICIT_DIST_DIR) : '',
+    path.resolve(__dirname, '..', 'dist'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'app', 'dist') : '',
+    process.resourcesPath ? path.join(process.resourcesPath, 'dist') : '',
+    path.join(process.cwd(), 'dist'),
+  ];
+  const seenDistDirs = new Set();
+  for (const dir of distDirs) {
+    if (!dir) continue;
+    const resolvedDir = path.resolve(dir);
+    if (seenDistDirs.has(resolvedDir)) continue;
+    seenDistDirs.add(resolvedDir);
+    const candidate = path.join(resolvedDir, 'characters', key, 'master.png');
+    if (isRegularFileSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  // Priority 3: Caller falls back to file picker dialog
   return null;
 }
 

@@ -697,11 +697,16 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
   const prevSigterm = process.listeners('SIGTERM');
   const prevSigint = process.listeners('SIGINT');
 
+  const mockDistDir = path.join(tmpDir, 'mock-dist');
+  fs.mkdirSync(mockDistDir, { recursive: true });
+  fs.writeFileSync(path.join(mockDistDir, 'index.html'), '<!doctype html>', 'utf8');
+
   delete require.cache[mainPath];
   process.argv = [
     process.argv[0],
     mainPath,
     '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+    `--dist=${mockDistDir}`,
   ];
 
   Module._load = function patchedLoad(request, parent, isMain) {
@@ -1275,6 +1280,42 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     assert.equal(genPickedRes.sourceKind, 'picked');
     assert.equal(genPickedRes.sourcePath, pickedImagePath);
     assert.match(genPickedRes.appearance, /picked-master\.png/);
+    assert.equal(dialogCalls.length, 2);
+
+    // Priority 2: bundled dist/characters/<packId>/master.png is auto-detected without file dialog
+    const bundledMasterPath = path.join(mockDistDir, 'characters', 'alpha-pack', 'master.png');
+    fs.mkdirSync(path.dirname(bundledMasterPath), { recursive: true });
+    fs.writeFileSync(bundledMasterPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const genBundledRes = await ipcHandlers.get('pet-settings:generate-appearance')(
+      settingsEvent,
+      'alpha-pack'
+    );
+    assert.equal(genBundledRes.ok, true);
+    assert.equal(genBundledRes.sourceKind, 'master');
+    assert.equal(genBundledRes.sourcePath, bundledMasterPath);
+    assert.equal(dialogCalls.length, 2);
+
+    // Priority 1: dev assets-src/<packId>/master.png takes precedence over bundled dist/characters/<packId>/master.png
+    const devWorkspaceDir = path.join(tmpDir, 'mock-dev-root');
+    const devMasterPath = path.join(devWorkspaceDir, 'assets-src', 'alpha-pack', 'master.png');
+    fs.mkdirSync(path.dirname(devMasterPath), { recursive: true });
+    fs.writeFileSync(devMasterPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(devWorkspaceDir);
+      const genDevRes = await ipcHandlers.get('pet-settings:generate-appearance')(
+        settingsEvent,
+        'alpha-pack'
+      );
+      assert.equal(genDevRes.ok, true);
+      assert.equal(genDevRes.sourceKind, 'master');
+      assert.equal(fs.realpathSync(genDevRes.sourcePath), fs.realpathSync(devMasterPath));
+      assert.equal(dialogCalls.length, 2);
+    } finally {
+      process.chdir(originalCwd);
+    }
   } finally {
     mockApp.emit('before-quit');
     for (const fn of process.listeners('SIGTERM')) {
@@ -1364,6 +1405,54 @@ test('default app/tray icons exist and build-mac-pet-app resolves PET_APP_ICON w
         }),
       /not a file/i
     );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('bundlePackMasterImages copies existing assets-src/<packId>/master.png into app dist and skips missing ones cleanly', async () => {
+  const { bundlePackMasterImages } = await import('../scripts/build-mac-pet-app.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-bundle-master-test-'));
+
+  try {
+    const projectRoot = path.join(tmpDir, 'repo');
+    const appDistDir = path.join(tmpDir, 'app-dist');
+
+    // 0-pack / missing dist/characters/ exits cleanly with empty result
+    fs.mkdirSync(projectRoot, { recursive: true });
+    fs.mkdirSync(appDistDir, { recursive: true });
+    assert.deepEqual(bundlePackMasterImages({ projectRoot, appDistDir }), {
+      bundled: [],
+      skipped: [],
+    });
+
+    // Create two bundled packs in appDistDir/characters/:
+    // - pack-with-master has assets-src/pack-with-master/master.png
+    // - pack-without-master has NO master.png
+    // - orphan-pack exists ONLY in assets-src/ (not in appDistDir/characters/) and must be ignored
+    const alphaDist = path.join(appDistDir, 'characters', 'pack-with-master');
+    const betaDist = path.join(appDistDir, 'characters', 'pack-without-master');
+    fs.mkdirSync(alphaDist, { recursive: true });
+    fs.mkdirSync(betaDist, { recursive: true });
+
+    const alphaSrcMaster = path.join(projectRoot, 'assets-src', 'pack-with-master', 'master.png');
+    const orphanSrcMaster = path.join(projectRoot, 'assets-src', 'orphan-pack', 'master.png');
+    fs.mkdirSync(path.dirname(alphaSrcMaster), { recursive: true });
+    fs.mkdirSync(path.dirname(orphanSrcMaster), { recursive: true });
+    const samplePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    fs.writeFileSync(alphaSrcMaster, samplePng);
+    fs.writeFileSync(orphanSrcMaster, samplePng);
+
+    const result = bundlePackMasterImages({ projectRoot, appDistDir });
+    const expectedDest = path.join(alphaDist, 'master.png');
+    assert.deepEqual(result.bundled, [
+      { packId: 'pack-with-master', src: alphaSrcMaster, dest: expectedDest },
+    ]);
+    assert.deepEqual(result.skipped, ['pack-without-master']);
+    assert.equal(fs.existsSync(expectedDest), true);
+    assert.deepEqual(fs.readFileSync(expectedDest), samplePng);
+    assert.equal(fs.existsSync(path.join(betaDist, 'master.png')), false);
+    assert.equal(fs.existsSync(path.join(appDistDir, 'characters', 'orphan-pack')), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

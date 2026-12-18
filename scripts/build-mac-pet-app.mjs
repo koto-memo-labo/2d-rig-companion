@@ -100,6 +100,61 @@ export function resolveAppIconPath({
   return defaultIcon;
 }
 
+/**
+ * Copy optional assets-src/<packId>/master.png into the app bundle's
+ * dist/characters/<packId>/master.png for each character pack present in appDistDir.
+ * Missing master.png files are skipped silently so builds never fail.
+ */
+export function bundlePackMasterImages({
+  projectRoot = PROJECT_ROOT,
+  appDistDir,
+} = {}) {
+  const bundled = [];
+  const skipped = [];
+  if (!appDistDir) {
+    return { bundled, skipped };
+  }
+
+  const distCharsDir = path.join(appDistDir, 'characters');
+  if (!fs.existsSync(distCharsDir)) {
+    return { bundled, skipped };
+  }
+
+  let entries = [];
+  try {
+    entries = fs.readdirSync(distCharsDir, { withFileTypes: true });
+  } catch {
+    return { bundled, skipped };
+  }
+
+  const packIds = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  for (const packId of packIds) {
+    if (!packId || path.basename(packId) !== packId || packId.includes('..')) {
+      continue;
+    }
+    const srcMaster = path.join(projectRoot, 'assets-src', packId, 'master.png');
+    let isFile = false;
+    try {
+      isFile = fs.existsSync(srcMaster) && fs.statSync(srcMaster).isFile();
+    } catch {
+      isFile = false;
+    }
+    if (!isFile) {
+      skipped.push(packId);
+      continue;
+    }
+    const destMaster = path.join(distCharsDir, packId, 'master.png');
+    fs.copyFileSync(srcMaster, destMaster);
+    bundled.push({ packId, src: srcMaster, dest: destMaster });
+  }
+
+  return { bundled, skipped };
+}
+
 function ensureInputs(appIconPath) {
   if (process.platform !== 'darwin') {
     throw new Error('scripts/build-mac-pet-app.mjs must be run on macOS (darwin).');
@@ -358,7 +413,21 @@ function main() {
   }
 
   // Copy built frontend dist/
-  run('cp', ['-R', DIST_DIR, path.join(appDir, 'dist')]);
+  const appDistDir = path.join(appDir, 'dist');
+  run('cp', ['-R', DIST_DIR, appDistDir]);
+
+  // Bundle optional assets-src/<packId>/master.png into dist/characters/<packId>/master.png
+  const { bundled: bundledMasters } = bundlePackMasterImages({
+    projectRoot: PROJECT_ROOT,
+    appDistDir,
+  });
+  if (bundledMasters.length > 0) {
+    console.log(
+      `[build-mac-pet-app] Bundled master.png for ${bundledMasters.length} character pack(s): ${bundledMasters
+        .map((item) => item.packId)
+        .join(', ')}`
+    );
+  }
 
   // Copy koffi native module (non-asar so dlopen works directly)
   copyKoffiModule(path.join(appDir, 'node_modules'));
