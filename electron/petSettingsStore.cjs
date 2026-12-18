@@ -11,6 +11,7 @@ const {
   DEFAULT_PRESET_ID,
   FORBIDDEN_CHARACTER_KEYS,
   createDefaultPersonas,
+  normalizeAppearance,
   normalizeCharacterId,
   normalizeCustomInstruction,
   normalizePresetId,
@@ -142,11 +143,21 @@ function normalizePersonaEntry(rawEntry) {
   const result = {};
   if (isPlainObject(rawEntry)) {
     for (const key of Object.keys(rawEntry)) {
-      if (FORBIDDEN_KEYS.has(key) || key === 'presetId' || key === 'customInstruction') continue;
+      if (
+        FORBIDDEN_KEYS.has(key) ||
+        key === 'presetId' ||
+        key === 'customInstruction' ||
+        key === 'appearance'
+      ) {
+        continue;
+      }
       result[key] = cloneValue(rawEntry[key]);
     }
     result.presetId = normalizePresetId(rawEntry.presetId);
     result.customInstruction = normalizeCustomInstruction(rawEntry.customInstruction);
+    if (typeof rawEntry.appearance === 'string') {
+      result.appearance = normalizeAppearance(rawEntry.appearance);
+    }
   } else {
     result.presetId = DEFAULT_PRESET_ID;
     result.customInstruction = '';
@@ -285,6 +296,10 @@ function mergeSettings(baseSettings, patch) {
             : {};
           for (const field of Object.keys(charPatch)) {
             if (FORBIDDEN_KEYS.has(field)) continue;
+            if (field === 'appearance' && charPatch[field] === null) {
+              delete nextEntry.appearance;
+              continue;
+            }
             nextEntry[field] = cloneValue(charPatch[field]);
           }
           nextPersonas[charId] = nextEntry;

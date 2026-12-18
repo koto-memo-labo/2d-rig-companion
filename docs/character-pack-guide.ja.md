@@ -52,6 +52,7 @@ public/characters/<pack-id>/
 | `assetBase` | `string` | **必須** | 空でないランタイム資産ベース URL（末尾 `/` は自動除去）。標準値: `"./characters/<pack-id>"`。 |
 | `rig` | `string` | 任意 | `assetBase` からの相対リグファイル名。既定値 `"rig.json"`。 |
 | `license` | `string` | **必須** *(check:packs)* | 空でないライセンス表記文字列（例: `"Personal / Local Use Only"`）。 |
+| `appearance` | `string` | 任意 | AI チャット用の簡潔な容姿要約テキスト（推奨: 150〜200文字以内・箇条書き3〜5行で「髪型・髪色」「目」「服装」「特徴パーツ」を記載）。設定画面から確認・上書き編集可能。未指定でも後方互換で動作。 |
 | `avatar` | `object` | **必須** | アバター設定オブジェクト（`candidates` および任意 `badgeStyle`）。 |
 | `avatar.candidates` | `string[]` | **必須** | 1 件以上の空でない画像パス配列（`./` または `/` 始まり以外は `assetBase/` が自動前置）。 |
 | `avatar.badgeStyle` | `"portrait" \| "icon"` | 任意 | `"icon"` 以外の値はすべて `"portrait"` 扱い。 |
@@ -91,6 +92,7 @@ public/characters/<pack-id>/
   "assetBase": "./characters/my-companion",
   "rig": "rig.json",
   "license": "Personal / Local Use Only",
+  "appearance": "- 髪型・髪色：淡い銀髪のセミロング\n- 目：澄んだ青い瞳\n- 服装：ネイビーのジャケットと白いシャツ\n- 特徴パーツ：星型のヘアピン",
   "avatar": {
     "candidates": ["avatar.png"],
     "badgeStyle": "portrait"

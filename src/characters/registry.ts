@@ -118,6 +118,11 @@ function parseCharacterPack(raw: unknown, sourcePath: string): CharacterPack {
     ? raw.props.map((item, idx) => parsePropSpec(item, `${sourcePath}.props[${idx}]`))
     : [];
 
+  const appearance =
+    typeof raw.appearance === 'string' && raw.appearance.trim().length > 0
+      ? raw.appearance.replace(/\r\n?/g, '\n').trim()
+      : undefined;
+
   return {
     schema: 1,
     id,
@@ -129,6 +134,7 @@ function parseCharacterPack(raw: unknown, sourcePath: string): CharacterPack {
     render: { bangsShadow },
     props,
     license,
+    ...(appearance ? { appearance } : {}),
     i18n,
   };
 }

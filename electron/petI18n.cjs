@@ -45,6 +45,10 @@ const MAIN_MESSAGES = Object.freeze({
       'Antigravity CLI (agy) がエラー応答を返しました (ステータス: {status})。',
     errorGeneric: 'エラーが発生しました。',
     errorSettingsSaveFailed: '設定の保存に失敗しました。',
+    appearanceSelectImageTitle: '容姿の自動生成に使う画像（master.png など）を選択',
+    appearanceImageFilterName: '画像ファイル',
+    errorAppearanceEmpty: '画像から容姿テキストを生成できませんでした。もう一度お試しください。',
+    errorAppearanceImageNotFound: '選択された画像ファイルが見つかりませんでした。',
   }),
   en: Object.freeze({
     defaultCharacterName: 'Desktop Pet',
@@ -80,6 +84,10 @@ const MAIN_MESSAGES = Object.freeze({
       'Antigravity CLI (agy) returned an error status (status: {status}).',
     errorGeneric: 'An error occurred.',
     errorSettingsSaveFailed: 'Failed to save settings.',
+    appearanceSelectImageTitle: 'Select character image (e.g. master.png) for appearance summary',
+    appearanceImageFilterName: 'Image Files',
+    errorAppearanceEmpty: 'Could not generate an appearance summary from the image. Please try again.',
+    errorAppearanceImageNotFound: 'The selected image file could not be found.',
   }),
 });
 
@@ -166,6 +174,10 @@ function formatAgyErrorMessage(errOrInfo, locale = 'ja') {
       return tMain(loc, 'errorInvalidJson');
     case 'SPAWN_ERROR':
       return tMain(loc, 'errorSpawn');
+    case 'EMPTY_APPEARANCE':
+      return tMain(loc, 'errorAppearanceEmpty');
+    case 'IMAGE_NOT_FOUND':
+      return tMain(loc, 'errorAppearanceImageNotFound');
     case 'AGY_EXIT_ERROR': {
       const diagnostic =
         rawStderr ||

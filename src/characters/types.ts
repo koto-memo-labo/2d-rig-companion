@@ -51,6 +51,7 @@ export interface CharacterPack {
   readonly render: CharacterRenderConfig;
   readonly props: readonly CharacterPropSpec[];
   readonly license: string;
+  readonly appearance?: string;
   readonly i18n: Partial<Record<PackLocale, CharacterPackCopy>> & {
     readonly 'zh-CN': CharacterPackCopy;
     readonly en: CharacterPackCopy;

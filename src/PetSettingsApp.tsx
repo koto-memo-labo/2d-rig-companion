@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Terminal,
+  Wand2,
 } from 'lucide-react';
 import {
   CHARACTER_PACKS,
@@ -58,6 +59,7 @@ interface SettingsCategoryItem {
 
 const DEFAULT_PRESET_ID = 'friendly';
 const DEFAULT_MAX_CUSTOM_INSTRUCTION_LENGTH = 500;
+const DEFAULT_MAX_APPEARANCE_LENGTH = 300;
 const SLEEP_SLIDER_DEBOUNCE_MS = 180;
 
 function createInitialSettingsState(lang: PetResolvedLanguage): PetSettingsState {
@@ -82,6 +84,7 @@ function createInitialSettingsState(lang: PetResolvedLanguage): PetSettingsState
     personaPresets: [],
     defaultPresetId: DEFAULT_PRESET_ID,
     maxCustomInstructionLength: DEFAULT_MAX_CUSTOM_INSTRUCTION_LENGTH,
+    maxAppearanceLength: DEFAULT_MAX_APPEARANCE_LENGTH,
   };
 }
 
@@ -124,6 +127,17 @@ export function PetSettingsApp() {
     DEFAULT_CHARACTER_ID ?? ''
   );
   const [draftByCharacter, setDraftByCharacter] = useState<Record<string, string>>({});
+  const [appearanceDraftByCharacter, setAppearanceDraftByCharacter] = useState<
+    Record<string, string>
+  >({});
+  const [generatingAppearanceForChar, setGeneratingAppearanceForChar] = useState<string | null>(
+    null
+  );
+  const [appearanceGenFeedback, setAppearanceGenFeedback] = useState<{
+    characterId: string;
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [sleepDraftSeconds, setSleepDraftSeconds] = useState<number | null>(null);
   const [sleepInputText, setSleepInputText] = useState<string | null>(null);
 
@@ -399,15 +413,28 @@ export function PetSettingsApp() {
 
   const maxInstructionLength =
     settingsState.maxCustomInstructionLength ?? DEFAULT_MAX_CUSTOM_INSTRUCTION_LENGTH;
+  const maxAppearanceLength =
+    settingsState.maxAppearanceLength ?? DEFAULT_MAX_APPEARANCE_LENGTH;
 
   const builtInCharacters = useMemo<PetSettingsCharacterOption[]>(
     () =>
       CHARACTER_PACKS.map((pack) => ({
         id: pack.id,
         name: resolvePackCopy(pack, resolvedLang).name,
+        ...(pack.appearance ? { defaultAppearance: pack.appearance } : {}),
       })),
     [resolvedLang]
   );
+
+  const builtInAppearanceById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const pack of CHARACTER_PACKS) {
+      if (pack.appearance) {
+        map.set(pack.id, pack.appearance);
+      }
+    }
+    return map;
+  }, []);
 
   const visibleCharacters = useMemo<PetSettingsCharacterOption[]>(() => {
     const rawList =
@@ -422,14 +449,19 @@ export function PetSettingsApp() {
       const id = typeof item?.id === 'string' ? item.id.trim() : '';
       if (!id || seen.has(id)) continue;
       seen.add(id);
+      const defaultAppearance =
+        typeof item.defaultAppearance === 'string' && item.defaultAppearance.trim()
+          ? item.defaultAppearance
+          : builtInAppearanceById.get(id);
       out.push({
         id,
         name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : id,
+        ...(defaultAppearance ? { defaultAppearance } : {}),
       });
     }
 
     return out;
-  }, [builtInCharacters, settingsState.availableCharacters]);
+  }, [builtInAppearanceById, builtInCharacters, settingsState.availableCharacters]);
 
   const effectiveCharacterId = useMemo<string | null>(() => {
     if (visibleCharacters.length === 0) return null;
@@ -446,13 +478,23 @@ export function PetSettingsApp() {
 
   const defaultPresetId = settingsState.defaultPresetId || DEFAULT_PRESET_ID;
 
+  const selectedCharacterOption = useMemo(
+    () => visibleCharacters.find((ch) => ch.id === effectiveCharacterId) ?? null,
+    [effectiveCharacterId, visibleCharacters]
+  );
+
   const savedPersona = useMemo(() => {
     const entry = effectiveCharacterId ? settingsState.personas?.[effectiveCharacterId] : undefined;
+    const hasAppearanceOverride = typeof entry?.appearance === 'string';
+    const packDefaultAppearance = selectedCharacterOption?.defaultAppearance ?? '';
     return {
       presetId: entry?.presetId || defaultPresetId,
       customInstruction: entry?.customInstruction ?? '',
+      hasAppearanceOverride,
+      packDefaultAppearance,
+      appearance: hasAppearanceOverride ? (entry?.appearance ?? '') : packDefaultAppearance,
     };
-  }, [defaultPresetId, effectiveCharacterId, settingsState.personas]);
+  }, [defaultPresetId, effectiveCharacterId, selectedCharacterOption, settingsState.personas]);
 
   const selectedPreset = useMemo(() => {
     if (personaPresets.length === 0) return null;
@@ -484,6 +526,35 @@ export function PetSettingsApp() {
     );
     return normalizedDraft !== normalizedSaved;
   }, [currentInstructionDraft, maxInstructionLength, savedPersona.customInstruction]);
+
+  const currentAppearanceDraft =
+    effectiveCharacterId && appearanceDraftByCharacter[effectiveCharacterId] !== undefined
+      ? appearanceDraftByCharacter[effectiveCharacterId]
+      : savedPersona.appearance;
+
+  const currentAppearanceCharCount = useMemo(
+    () => Array.from(currentAppearanceDraft).length,
+    [currentAppearanceDraft]
+  );
+
+  const isAppearanceDirty = useMemo(() => {
+    const normalizedDraft = normalizeInstructionForCompare(
+      currentAppearanceDraft,
+      maxAppearanceLength
+    );
+    const normalizedSaved = normalizeInstructionForCompare(
+      savedPersona.appearance,
+      maxAppearanceLength
+    );
+    return normalizedDraft !== normalizedSaved;
+  }, [currentAppearanceDraft, maxAppearanceLength, savedPersona.appearance]);
+
+  const isGeneratingCurrentAppearance =
+    Boolean(effectiveCharacterId) && generatingAppearanceForChar === effectiveCharacterId;
+  const currentAppearanceGenFeedback =
+    effectiveCharacterId && appearanceGenFeedback?.characterId === effectiveCharacterId
+      ? appearanceGenFeedback
+      : null;
 
   const showEmotionBadge = Boolean(settingsState.chatUi?.showEmotionBadge);
   const sleepEnabled = settingsState.sleep?.enabled ?? DEFAULT_SLEEP_ENABLED;
@@ -667,28 +738,54 @@ export function PetSettingsApp() {
   }, []);
 
   const handleSavePersona = useCallback(
-    async (characterId: string, patch: PetPersonaPatch, clearDraftOnSuccess = false) => {
+    async (
+      characterId: string,
+      patch: PetPersonaPatch,
+      clearDraftKind: false | 'instruction' | 'appearance' = false
+    ) => {
       const api = window.petSettingsAPI;
       if (!api) {
-        setSettingsState((prev) => ({
-          ...prev,
-          personas: {
-            ...(prev.personas ?? {}),
-            [characterId]: {
-              presetId:
-                patch.presetId ??
-                prev.personas?.[characterId]?.presetId ??
-                prev.defaultPresetId ??
-                DEFAULT_PRESET_ID,
-              customInstruction:
-                patch.customInstruction !== undefined
-                  ? normalizeInstructionForCompare(patch.customInstruction, maxInstructionLength)
-                  : prev.personas?.[characterId]?.customInstruction ?? '',
+        setSettingsState((prev) => {
+          const prevEntry = prev.personas?.[characterId];
+          const nextEntry = {
+            presetId:
+              patch.presetId ??
+              prevEntry?.presetId ??
+              prev.defaultPresetId ??
+              DEFAULT_PRESET_ID,
+            customInstruction:
+              patch.customInstruction !== undefined
+                ? normalizeInstructionForCompare(patch.customInstruction, maxInstructionLength)
+                : prevEntry?.customInstruction ?? '',
+            ...(typeof prevEntry?.appearance === 'string'
+              ? { appearance: prevEntry.appearance }
+              : {}),
+          };
+          if (patch.appearance === null) {
+            delete nextEntry.appearance;
+          } else if (typeof patch.appearance === 'string') {
+            nextEntry.appearance = normalizeInstructionForCompare(
+              patch.appearance,
+              maxAppearanceLength
+            );
+          }
+          return {
+            ...prev,
+            personas: {
+              ...(prev.personas ?? {}),
+              [characterId]: nextEntry,
             },
-          },
-        }));
-        if (clearDraftOnSuccess) {
+          };
+        });
+        if (clearDraftKind === 'instruction') {
           setDraftByCharacter((prev) => {
+            if (!(characterId in prev)) return prev;
+            const next = { ...prev };
+            delete next[characterId];
+            return next;
+          });
+        } else if (clearDraftKind === 'appearance') {
+          setAppearanceDraftByCharacter((prev) => {
             if (!(characterId in prev)) return prev;
             const next = { ...prev };
             delete next[characterId];
@@ -713,13 +810,23 @@ export function PetSettingsApp() {
           setSettingsState(res.state);
         }
         if (res?.ok) {
-          if (clearDraftOnSuccess) {
+          if (clearDraftKind === 'instruction') {
             setDraftByCharacter((prev) => {
               if (!(characterId in prev)) return prev;
               const next = { ...prev };
               delete next[characterId];
               return next;
             });
+          } else if (clearDraftKind === 'appearance') {
+            setAppearanceDraftByCharacter((prev) => {
+              if (!(characterId in prev)) return prev;
+              const next = { ...prev };
+              delete next[characterId];
+              return next;
+            });
+            setAppearanceGenFeedback((prev) =>
+              prev && prev.characterId === characterId ? null : prev
+            );
           }
           setSaveSuccessKey(res.conversationReset ? 'savedReset' : 'saved');
           setSaveFeedback('saved');
@@ -737,7 +844,7 @@ export function PetSettingsApp() {
         });
       }
     },
-    [maxInstructionLength, scheduleClearFeedback]
+    [maxAppearanceLength, maxInstructionLength, scheduleClearFeedback]
   );
 
   const handleSelectPreset = useCallback(
@@ -765,7 +872,7 @@ export function PetSettingsApp() {
     void handleSavePersona(
       effectiveCharacterId,
       { customInstruction: currentInstructionDraft },
-      true
+      'instruction'
     );
   }, [
     currentInstructionDraft,
@@ -783,7 +890,7 @@ export function PetSettingsApp() {
         ...prev,
         [effectiveCharacterId]: '',
       }));
-      void handleSavePersona(effectiveCharacterId, { customInstruction: '' }, true);
+      void handleSavePersona(effectiveCharacterId, { customInstruction: '' }, 'instruction');
     } else {
       setDraftByCharacter((prev) => {
         if (!(effectiveCharacterId in prev)) return prev;
@@ -793,6 +900,127 @@ export function PetSettingsApp() {
       });
     }
   }, [effectiveCharacterId, handleSavePersona, saveFeedback, savedPersona.customInstruction]);
+
+  const handleAppearanceChange = useCallback(
+    (nextValue: string) => {
+      if (!effectiveCharacterId) return;
+      const clamped = clampUnicodeChars(nextValue, maxAppearanceLength);
+      setAppearanceDraftByCharacter((prev) => ({
+        ...prev,
+        [effectiveCharacterId]: clamped,
+      }));
+    },
+    [effectiveCharacterId, maxAppearanceLength]
+  );
+
+  const handleSaveAppearance = useCallback(() => {
+    if (!effectiveCharacterId || !isAppearanceDirty || saveFeedback === 'saving') return;
+    void handleSavePersona(
+      effectiveCharacterId,
+      { appearance: currentAppearanceDraft },
+      'appearance'
+    );
+  }, [
+    currentAppearanceDraft,
+    effectiveCharacterId,
+    handleSavePersona,
+    isAppearanceDirty,
+    saveFeedback,
+  ]);
+
+  const handleClearAppearance = useCallback(() => {
+    if (!effectiveCharacterId || saveFeedback === 'saving') return;
+    if (savedPersona.appearance.length > 0) {
+      setAppearanceDraftByCharacter((prev) => ({
+        ...prev,
+        [effectiveCharacterId]: '',
+      }));
+      void handleSavePersona(effectiveCharacterId, { appearance: '' }, 'appearance');
+    } else {
+      setAppearanceDraftByCharacter((prev) => {
+        if (!(effectiveCharacterId in prev)) return prev;
+        const next = { ...prev };
+        delete next[effectiveCharacterId];
+        return next;
+      });
+    }
+  }, [effectiveCharacterId, handleSavePersona, saveFeedback, savedPersona.appearance]);
+
+  const handleResetAppearanceToDefault = useCallback(() => {
+    if (!effectiveCharacterId || saveFeedback === 'saving') return;
+    if (savedPersona.hasAppearanceOverride) {
+      void handleSavePersona(effectiveCharacterId, { appearance: null }, 'appearance');
+    } else {
+      setAppearanceDraftByCharacter((prev) => {
+        if (!(effectiveCharacterId in prev)) return prev;
+        const next = { ...prev };
+        delete next[effectiveCharacterId];
+        return next;
+      });
+      setAppearanceGenFeedback((prev) =>
+        prev && prev.characterId === effectiveCharacterId ? null : prev
+      );
+    }
+  }, [effectiveCharacterId, handleSavePersona, saveFeedback, savedPersona.hasAppearanceOverride]);
+
+  const handleGenerateAppearance = useCallback(async () => {
+    if (!effectiveCharacterId || generatingAppearanceForChar !== null) return;
+    const api = window.petSettingsAPI;
+    if (!api || typeof api.generateAppearance !== 'function') return;
+
+    const targetCharId = effectiveCharacterId;
+    setGeneratingAppearanceForChar(targetCharId);
+    setAppearanceGenFeedback((prev) =>
+      prev && prev.characterId === targetCharId ? null : prev
+    );
+
+    try {
+      const res = await api.generateAppearance(targetCharId);
+      if (res?.cancelled) {
+        return;
+      }
+      if (res?.ok && typeof res.appearance === 'string' && res.appearance.trim()) {
+        const clamped = clampUnicodeChars(res.appearance.trim(), maxAppearanceLength);
+        setAppearanceDraftByCharacter((prev) => ({
+          ...prev,
+          [targetCharId]: clamped,
+        }));
+        setAppearanceGenFeedback({
+          characterId: targetCharId,
+          kind: 'success',
+          message:
+            res.sourceKind === 'picked'
+              ? t.appearanceGeneratedPickedHint
+              : t.appearanceGeneratedDraftHint,
+        });
+      } else {
+        setAppearanceGenFeedback({
+          characterId: targetCharId,
+          kind: 'error',
+          message:
+            typeof res?.error === 'string' && res.error.trim()
+              ? res.error
+              : t.appearanceGenerateError,
+        });
+      }
+    } catch (err) {
+      setAppearanceGenFeedback({
+        characterId: targetCharId,
+        kind: 'error',
+        message:
+          err instanceof Error && err.message.trim() ? err.message : t.appearanceGenerateError,
+      });
+    } finally {
+      setGeneratingAppearanceForChar((prev) => (prev === targetCharId ? null : prev));
+    }
+  }, [
+    effectiveCharacterId,
+    generatingAppearanceForChar,
+    maxAppearanceLength,
+    t.appearanceGenerateError,
+    t.appearanceGeneratedDraftHint,
+    t.appearanceGeneratedPickedHint,
+  ]);
 
   const handleToggleEmotionBadge = useCallback(async () => {
     const nextEnabled = !showEmotionBadge;
@@ -1690,10 +1918,21 @@ export function PetSettingsApp() {
                     const chSavedInstruction =
                       settingsState.personas?.[ch.id]?.customInstruction ?? '';
                     const chDraft = draftByCharacter[ch.id];
-                    const hasUnsavedDraft =
+                    const hasUnsavedInstructionDraft =
                       chDraft !== undefined &&
                       normalizeInstructionForCompare(chDraft, maxInstructionLength) !==
                         normalizeInstructionForCompare(chSavedInstruction, maxInstructionLength);
+                    const chPersonaEntry = settingsState.personas?.[ch.id];
+                    const chSavedAppearance =
+                      typeof chPersonaEntry?.appearance === 'string'
+                        ? chPersonaEntry.appearance
+                        : ch.defaultAppearance ?? '';
+                    const chAppearanceDraft = appearanceDraftByCharacter[ch.id];
+                    const hasUnsavedAppearanceDraft =
+                      chAppearanceDraft !== undefined &&
+                      normalizeInstructionForCompare(chAppearanceDraft, maxAppearanceLength) !==
+                        normalizeInstructionForCompare(chSavedAppearance, maxAppearanceLength);
+                    const hasUnsavedDraft = hasUnsavedInstructionDraft || hasUnsavedAppearanceDraft;
 
                     return (
                       <button
@@ -1824,6 +2063,214 @@ export function PetSettingsApp() {
                       </p>
                     </div>
                   )}
+                </div>
+
+                {/* Character Appearance Card */}
+                <div
+                  className="rounded-xl p-4 space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--md-sys-color-surface-container-lowest)',
+                    border: '1px solid var(--md-sys-color-outline-variant)',
+                    boxShadow: 'var(--hig-shadow-sm)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <label
+                        htmlFor="pet-persona-appearance"
+                        className="text-[13px] font-semibold"
+                      >
+                        {t.appearanceLabel}
+                      </label>
+                      {savedPersona.hasAppearanceOverride ? (
+                        <span
+                          className="text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: 'var(--md-sys-color-secondary-container)',
+                            color: 'var(--md-sys-color-on-secondary-container)',
+                          }}
+                        >
+                          {t.appearanceCustomizedBadge}
+                        </span>
+                      ) : savedPersona.packDefaultAppearance ? (
+                        <span
+                          className="text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: 'var(--md-sys-color-surface-container-high)',
+                            color: 'var(--md-sys-color-on-surface-variant)',
+                          }}
+                        >
+                          {t.appearancePackDefaultBadge}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className="text-[11px] font-mono-num"
+                        style={{
+                          color:
+                            currentAppearanceCharCount >= maxAppearanceLength
+                              ? 'var(--md-sys-color-error)'
+                              : 'var(--md-sys-color-on-surface-variant)',
+                        }}
+                      >
+                        {currentAppearanceCharCount} / {maxAppearanceLength}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleGenerateAppearance()}
+                        disabled={generatingAppearanceForChar !== null || saveFeedback === 'saving'}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                        style={{
+                          backgroundColor: 'var(--md-sys-color-secondary-container)',
+                          color: 'var(--md-sys-color-on-secondary-container)',
+                          border: '1px solid var(--md-sys-color-outline-variant)',
+                        }}
+                      >
+                        {isGeneratingCurrentAppearance ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isGeneratingCurrentAppearance
+                            ? t.appearanceGeneratingButton
+                            : t.appearanceGenerateButton}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <p
+                    className="text-[11.5px]"
+                    style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                  >
+                    {t.appearanceDesc}
+                  </p>
+
+                  {currentAppearanceGenFeedback && (
+                    <div
+                      className="rounded-lg px-3 py-2 flex items-start gap-2 text-[11.5px]"
+                      style={
+                        currentAppearanceGenFeedback.kind === 'error'
+                          ? {
+                              backgroundColor: 'var(--md-sys-color-error-container)',
+                              color: 'var(--md-sys-color-on-error-container)',
+                            }
+                          : {
+                              backgroundColor: 'var(--md-sys-color-tertiary-container)',
+                              color: 'var(--md-sys-color-on-tertiary-container)',
+                            }
+                      }
+                    >
+                      {currentAppearanceGenFeedback.kind === 'error' ? (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      )}
+                      <span>{currentAppearanceGenFeedback.message}</span>
+                    </div>
+                  )}
+
+                  <textarea
+                    id="pet-persona-appearance"
+                    rows={4}
+                    value={currentAppearanceDraft}
+                    disabled={isGeneratingCurrentAppearance}
+                    onChange={(e) => handleAppearanceChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveAppearance();
+                      }
+                    }}
+                    placeholder={t.appearancePlaceholder}
+                    className="w-full rounded-lg px-3 py-2 text-[12.5px] leading-relaxed outline-none resize-y min-h-[84px] disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--md-sys-color-surface-container-low)',
+                      border: '1px solid var(--md-sys-color-outline-variant)',
+                      color: 'var(--md-sys-color-on-surface)',
+                      userSelect: 'text',
+                      WebkitUserSelect: 'text',
+                    }}
+                  />
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                    <span
+                      className="text-[11px]"
+                      style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                    >
+                      {isAppearanceDirty ? t.appearanceDirtyHint : t.appearanceRecommendedHint}
+                    </span>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {savedPersona.packDefaultAppearance &&
+                        (savedPersona.hasAppearanceOverride ||
+                          normalizeInstructionForCompare(
+                            currentAppearanceDraft,
+                            maxAppearanceLength
+                          ) !==
+                            normalizeInstructionForCompare(
+                              savedPersona.packDefaultAppearance,
+                              maxAppearanceLength
+                            )) && (
+                          <button
+                            type="button"
+                            onClick={handleResetAppearanceToDefault}
+                            disabled={
+                              saveFeedback === 'saving' || isGeneratingCurrentAppearance
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default"
+                            style={{
+                              backgroundColor: 'var(--md-sys-color-surface-container)',
+                              border: '1px solid var(--md-sys-color-outline-variant)',
+                              color: 'var(--md-sys-color-on-surface)',
+                            }}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{t.appearanceResetDefault}</span>
+                          </button>
+                        )}
+
+                      <button
+                        type="button"
+                        onClick={handleClearAppearance}
+                        disabled={
+                          saveFeedback === 'saving' ||
+                          isGeneratingCurrentAppearance ||
+                          (currentAppearanceDraft.length === 0 &&
+                            savedPersona.appearance.length === 0)
+                        }
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default"
+                        style={{
+                          backgroundColor: 'var(--md-sys-color-surface-container)',
+                          border: '1px solid var(--md-sys-color-outline-variant)',
+                          color: 'var(--md-sys-color-on-surface)',
+                        }}
+                      >
+                        <Eraser className="w-3.5 h-3.5" />
+                        <span>{t.appearanceClear}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleSaveAppearance}
+                        disabled={
+                          !isAppearanceDirty ||
+                          saveFeedback === 'saving' ||
+                          isGeneratingCurrentAppearance
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-default"
+                        style={{
+                          backgroundColor: 'var(--md-sys-color-primary)',
+                          color: 'var(--md-sys-color-on-primary)',
+                        }}
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{t.appearanceSave}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Custom Instruction Card */}

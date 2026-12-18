@@ -52,6 +52,7 @@ Parsed and validated at startup by [registry.ts](../src/characters/registry.ts) 
 | `assetBase` | `string` | **Yes** | Non-empty base URL for runtime assets (trailing `/` stripped). Standard value: `"./characters/<pack-id>"`. |
 | `rig` | `string` | No | Rig manifest filename relative to `assetBase`. Defaults to `"rig.json"`. |
 | `license` | `string` | **Yes** *(for `check:packs`)* | Non-empty license notice string (e.g., `"Personal / Local Use Only"`). |
+| `appearance` | `string` | No | Optional concise visual appearance summary (recommended: 150–200 chars, 3–5 bullet lines covering hair, eyes, outfit, and distinctive parts). Used as default self-awareness context in AI chat and editable in Pet Settings. |
 | `avatar` | `object` | **Yes** | Avatar configuration object (`candidates` and optional `badgeStyle`). |
 | `avatar.candidates` | `string[]` | **Yes** | Non-empty array of non-empty image paths (prefixed with `assetBase` unless starting with `./` or `/`). |
 | `avatar.badgeStyle` | `"portrait" \| "icon"` | No | Defaults to `"portrait"` for any value other than `"icon"`. |
@@ -91,6 +92,7 @@ When a rig includes optional `prop_*` parts (usually with `"visible": false` in 
   "assetBase": "./characters/my-companion",
   "rig": "rig.json",
   "license": "Personal / Local Use Only",
+  "appearance": "- 髪型・髪色：淡い銀髪のセミロング\n- 目：澄んだ青い瞳\n- 服装：ネイビーのジャケットと白いシャツ\n- 特徴パーツ：星型のヘアピン",
   "avatar": {
     "candidates": ["avatar.png"],
     "badgeStyle": "portrait"

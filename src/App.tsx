@@ -490,6 +490,7 @@ export function App() {
           en: resolvePackCopy(c, 'en').name,
         },
         rigUrl: c.rigUrl,
+        ...(c.appearance ? { appearance: c.appearance } : {}),
       })),
       trackingMode,
       activeExpressionId,

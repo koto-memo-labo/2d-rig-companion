@@ -5,6 +5,7 @@ const {
   BrowserWindow,
   Menu,
   Tray,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
@@ -41,11 +42,13 @@ const {
 const {
   DEFAULT_CHARACTER_KEY,
   DEFAULT_EMOTION,
+  MAX_APPEARANCE_LENGTH,
   MAX_CUSTOM_INSTRUCTION_LENGTH,
   createDefaultPersonas,
   getDefaultPresetId,
   getEmotionLabels,
   getPersonaPresets,
+  normalizeAppearance,
   normalizeCharacterId,
   normalizeEmotion,
 } = require('./petPersonas.cjs');
@@ -948,6 +951,58 @@ function getCharacterDisplayName(characterId, locale = getResolvedLanguage()) {
   return tMain(locale, 'defaultCharacterName');
 }
 
+function findCharacterDefaultAppearance(characterId) {
+  const key = normalizeCharacterId(characterId);
+  if (!key || !Array.isArray(trayState.characters)) {
+    return '';
+  }
+  const matched = trayState.characters.find((ch) => ch && normalizeCharacterId(ch.id) === key);
+  if (!matched || typeof matched.appearance !== 'string') {
+    return '';
+  }
+  return normalizeAppearance(matched.appearance);
+}
+
+function resolveEffectiveCharacterAppearance(characterId) {
+  const key = normalizeCharacterId(characterId);
+  if (!key) {
+    return '';
+  }
+  const persona = petSettingsStore ? petSettingsStore.getPersona(key) : null;
+  if (persona && typeof persona.appearance === 'string') {
+    return normalizeAppearance(persona.appearance);
+  }
+  return findCharacterDefaultAppearance(key);
+}
+
+function findMasterImagePathForCharacter(characterId) {
+  const key = normalizeCharacterId(characterId);
+  if (!key) return null;
+  if (
+    key.includes('/') ||
+    key.includes('\\') ||
+    key.includes('..') ||
+    path.basename(key) !== key
+  ) {
+    return null;
+  }
+  const candidateRoots = [path.resolve(__dirname, '..'), process.cwd()];
+  const seen = new Set();
+  for (const root of candidateRoots) {
+    if (!root || seen.has(root)) continue;
+    seen.add(root);
+    const candidate = path.join(root, 'assets-src', key, 'master.png');
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore filesystem errors on candidate paths
+    }
+  }
+  return null;
+}
+
 function sendPetChatActivity(payload) {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   win.webContents.send('pet:chat-activity', payload);
@@ -1045,11 +1100,14 @@ function getSettingsStateSnapshot() {
         .map((ch) => {
           const id = normalizeCharacterId(ch && ch.id);
           if (!id) return null;
+          const defaultAppearance =
+            typeof ch.appearance === 'string' ? normalizeAppearance(ch.appearance) : '';
           return {
             id,
             name:
               resolveCharacterOptionName(ch, resolvedLanguage) ||
               getCharacterDisplayName(id, resolvedLanguage),
+            ...(defaultAppearance ? { defaultAppearance } : {}),
           };
         })
         .filter(Boolean)
@@ -1077,6 +1135,7 @@ function getSettingsStateSnapshot() {
     personaPresets: getPersonaPresets(resolvedLanguage),
     defaultPresetId: getDefaultPresetId(),
     maxCustomInstructionLength: MAX_CUSTOM_INSTRUCTION_LENGTH,
+    maxAppearanceLength: MAX_APPEARANCE_LENGTH,
   };
 }
 
@@ -1727,6 +1786,7 @@ function setupIpc() {
                 ch?.names && typeof ch.names === 'object'
                   ? { ja: ch.names.ja || '', en: ch.names.en || '' }
                   : null,
+              appearance: typeof ch?.appearance === 'string' ? ch.appearance : '',
             }))
           : []
       );
@@ -1795,6 +1855,7 @@ function setupIpc() {
     const characterName = findKnownCharacterDisplayName(characterId, locale);
     const model = petSettingsStore ? petSettingsStore.getSelectedModel() : null;
     const persona = petSettingsStore ? petSettingsStore.getPersona(characterId) : null;
+    const appearance = resolveEffectiveCharacterAppearance(characterId);
 
     appendCharacterChatMessage(conversationKey, {
       id: `msg-${++chatMessageSeq}`,
@@ -1814,6 +1875,7 @@ function setupIpc() {
         characterId: conversationKey,
         characterName,
         persona,
+        appearance,
         locale,
       });
       if (requestId !== activeChatRequestId) {
@@ -2021,22 +2083,28 @@ function setupIpc() {
     if (typeof patch.customInstruction === 'string') {
       safePatch.customInstruction = patch.customInstruction;
     }
+    if (typeof patch.appearance === 'string' || patch.appearance === null) {
+      safePatch.appearance = patch.appearance;
+    }
     if (Object.keys(safePatch).length === 0) {
       return { ok: false, error: 'Empty persona patch' };
     }
     try {
       const prevPersona = petSettingsStore.getPersona(normalizedCharacterId);
+      const prevEffectiveAppearance = resolveEffectiveCharacterAppearance(normalizedCharacterId);
       petSettings = petSettingsStore.setPersona(normalizedCharacterId, safePatch);
       const nextPersona = petSettings.personas[normalizedCharacterId];
+      const nextEffectiveAppearance = resolveEffectiveCharacterAppearance(normalizedCharacterId);
       const changed =
         !prevPersona ||
         prevPersona.presetId !== nextPersona.presetId ||
-        prevPersona.customInstruction !== nextPersona.customInstruction;
+        prevPersona.customInstruction !== nextPersona.customInstruction ||
+        prevEffectiveAppearance !== nextEffectiveAppearance;
       if (changed) {
         resetChatConversation(normalizedCharacterId);
       }
       debugLog(
-        `pet settings persona updated characterId=${normalizedCharacterId} presetId=${nextPersona.presetId} customChars=${Array.from(nextPersona.customInstruction).length} reset=${changed}`
+        `pet settings persona updated characterId=${normalizedCharacterId} presetId=${nextPersona.presetId} customChars=${Array.from(nextPersona.customInstruction).length} appearanceChars=${Array.from(nextEffectiveAppearance).length} reset=${changed}`
       );
       broadcastSettingsState();
       return {
@@ -2048,6 +2116,85 @@ function setupIpc() {
       const message = err instanceof Error ? err.message : String(err);
       debugLog(`pet settings set-persona failed: ${message}`);
       return { ok: false, error: tMain(getResolvedLanguage(), 'errorSettingsSaveFailed') };
+    }
+  });
+
+  ipcMain.handle('pet-settings:generate-appearance', async (event, characterId) => {
+    if (!isFromSettingsWindow(event)) {
+      return { ok: false, error: 'Unauthorized sender' };
+    }
+    const normalizedCharacterId = normalizeCharacterId(characterId);
+    if (!normalizedCharacterId) {
+      return { ok: false, error: 'Invalid characterId' };
+    }
+    if (!petAgyClient) {
+      return { ok: false, error: 'Chat backend is not initialized' };
+    }
+
+    const locale = getResolvedLanguage();
+    let targetImagePath = findMasterImagePathForCharacter(normalizedCharacterId);
+    let sourceKind = 'master';
+
+    if (!targetImagePath) {
+      if (!dialog || typeof dialog.showOpenDialog !== 'function') {
+        return {
+          ok: false,
+          code: 'IMAGE_NOT_FOUND',
+          error: tMain(locale, 'errorAppearanceImageNotFound'),
+        };
+      }
+      try {
+        const picked = await dialog.showOpenDialog(
+          settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined,
+          {
+            title: tMain(locale, 'appearanceSelectImageTitle'),
+            properties: ['openFile'],
+            filters: [
+              {
+                name: tMain(locale, 'appearanceImageFilterName'),
+                extensions: ['png', 'jpg', 'jpeg', 'webp'],
+              },
+            ],
+          }
+        );
+        if (!picked || picked.canceled || !Array.isArray(picked.filePaths) || !picked.filePaths[0]) {
+          return { ok: false, cancelled: true };
+        }
+        targetImagePath = picked.filePaths[0];
+        sourceKind = 'picked';
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        debugLog(`pet settings generate-appearance dialog failed: ${message}`);
+        return { ok: false, error: tMain(locale, 'errorGeneric') };
+      }
+    }
+
+    const characterName = findKnownCharacterDisplayName(normalizedCharacterId, locale);
+    const model = petSettingsStore ? petSettingsStore.getSelectedModel() : null;
+
+    try {
+      const result = await petAgyClient.generateAppearanceFromImage(targetImagePath, {
+        characterId: normalizedCharacterId,
+        characterName,
+        model,
+        locale,
+      });
+      return {
+        ok: true,
+        appearance: result.appearance,
+        sourcePath: targetImagePath,
+        sourceKind,
+      };
+    } catch (err) {
+      const isCancelled = Boolean(
+        err && (err.code === 'CANCELLED' || err.code === 'CLIENT_DISPOSED')
+      );
+      return {
+        ok: false,
+        cancelled: isCancelled,
+        ...(err && typeof err.code === 'string' ? { code: err.code } : {}),
+        error: isCancelled ? undefined : formatAgyErrorMessage(err, getResolvedLanguage()),
+      };
     }
   });
 

@@ -67,6 +67,14 @@ Resolve these four checks before creating or slicing any artwork:
 - Recommended aspect ratio is **3:4** (e.g., `1024×1400` or `1200×1600`).
 - Save the locked portrait to `assets-src/<pack-id>/master.png`. Every subsequent split sheet or full-canvas layer PNG must match the exact `canvasWidth × canvasHeight` pixel dimensions.
 - **Mandatory Visual Self-Inspection**: After locking or redrawing `master.png` to an A-pose, visually self-inspect it for A-pose geometry, facial likeness, and costume fidelity before advancing to Step 2. Only pause to confirm with the user if major missing-detail extrapolation or design interpretation was required.
+- **One-Time Appearance Summary (`appearance`)**: Immediately after locking and inspecting `master.png`, generate a single concise appearance summary from `master.png` (and include every distinctive trait requested in the user's prompt—such as heterochromia/odd eyes, cat ears, tail, ribbons, or accessories—without omission) so you can store it in `pack.json`'s optional `appearance` field in Step 5. Follow these format rules strictly:
+  - **Length & format**: Within **150–200 characters**, **3–5 bullet lines**.
+  - **Item template** (Japanese default; match the pack's primary chat language if explicitly English):
+    - `- 髪型・髪色：...`
+    - `- 目：...`
+    - `- 服装：...`
+    - `- 特徴パーツ：...` *(ears, tail, accessories, props, etc. — omit line only if none)*
+  - Omit background matte color, canvas framing, or A-pose technical notes.
 
 ### Step 2 — Decompose Parts & Inpaint Hidden Under-Layers
 Use whichever model-agnostic extraction path fits your environment:
@@ -101,6 +109,7 @@ Mandatory hidden-surface inpainting rules:
 ### Step 5 — Author `src/characters/<pack-id>/pack.json` (`schema: 1`)
 - Create `src/characters/<pack-id>/pack.json` following [docs/character-pack-guide.md](../../../docs/character-pack-guide.md) and the pitfall checklist in [references/schema-and-qa-checklist.md](./references/schema-and-qa-checklist.md).
 - Verify all required fields: `schema: 1`, matching `id`, finite `order`, `accent`, `assetBase: "./characters/<pack-id>"`, `rig: "rig.json"`, non-empty `license`, non-empty `avatar.candidates` (e.g., `["avatar.png"]`), `render.bangsShadow` (`alpha` & `offsetY`), and both `"zh-CN"` and `"en"` in `i18n` (all 5 non-empty strings per locale).
+- Include the one-time appearance summary drafted in Step 1 as `appearance` (optional string, 150–200 chars, 3–5 bullet lines covering `髪型・髪色`, `目`, `服装`, and `特徴パーツ`) so AI chat knows the character's visual traits without resending images on every message.
 
 ### Step 6 — Automated Validation, CLI Visual QA & Live Web Studio Verification
 Run the standard verification suite from the repository root:

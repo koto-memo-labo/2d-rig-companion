@@ -111,6 +111,21 @@ export interface PetTranslationDict {
   personaPresetLabel: string;
   personaPresetDesc: string;
   personaPreviewHeader: string;
+  appearanceLabel: string;
+  appearanceDesc: string;
+  appearancePlaceholder: string;
+  appearanceGenerateButton: string;
+  appearanceGeneratingButton: string;
+  appearanceGeneratedDraftHint: string;
+  appearanceGeneratedPickedHint: string;
+  appearanceGenerateError: string;
+  appearanceRecommendedHint: string;
+  appearanceDirtyHint: string;
+  appearancePackDefaultBadge: string;
+  appearanceCustomizedBadge: string;
+  appearanceResetDefault: string;
+  appearanceClear: string;
+  appearanceSave: string;
   customInstructionLabel: string;
   customInstructionDesc: string;
   customInstructionPlaceholder: string;
@@ -248,6 +263,25 @@ const JA: PetTranslationDict = {
   personaPresetDesc:
     '選択を変更すると即座に保存され、このキャラクターの会話がリセットされます。',
   personaPreviewHeader: 'プリセット内容（読み取り専用プレビュー）',
+  appearanceLabel: '自分の容姿（外見テキスト）',
+  appearanceDesc:
+    'キャラクターが把握する自分の見た目です。チャット初回に前提知識として共有され、自然な場面でのみ言及します（空欄なら差し込みません）。',
+  appearancePlaceholder:
+    '- 髪型・髪色：...\n- 目：...\n- 服装：...\n- 特徴パーツ：...',
+  appearanceGenerateButton: 'master.png から自動生成',
+  appearanceGeneratingButton: '解析中...',
+  appearanceGeneratedDraftHint:
+    'master.png からドラフトを生成しました。内容を確認・編集して「保存して反映」を押してください。',
+  appearanceGeneratedPickedHint:
+    '選択した画像からドラフトを生成しました。内容を確認・編集して「保存して反映」を押してください。',
+  appearanceGenerateError: '容姿テキストの自動生成に失敗しました。',
+  appearanceRecommendedHint: '目安: 150〜200文字・箇条書き3〜5行（⌘+Enter で保存）',
+  appearanceDirtyHint: '未保存の変更があります（⌘+Enter で保存）',
+  appearancePackDefaultBadge: 'パック既定値',
+  appearanceCustomizedBadge: 'カスタム保存済み',
+  appearanceResetDefault: '既定値に戻す',
+  appearanceClear: 'クリア',
+  appearanceSave: '保存して反映',
   customInstructionLabel: '追加の指示（カスタム指示）',
   customInstructionDesc:
     '呼び方や口癖、得意分野など、プリセットに上乗せしたい指示を自由に記述できます（任意）。',
@@ -258,7 +292,7 @@ const JA: PetTranslationDict = {
   customInstructionClear: 'クリア',
   customInstructionSave: '保存して反映',
   personaResetNote:
-    '性格プリセットや追加の指示を変更すると、対象キャラクターの進行中の会話履歴が自動リセットされ、次の発言から新しい設定が反映されます（他キャラクターの会話履歴は維持されます）。',
+    '性格プリセット・自分の容姿・追加の指示を変更すると、対象キャラクターの進行中の会話履歴が自動リセットされ、次の発言から新しい設定が反映されます（他キャラクターの会話履歴は維持されます）。',
   emotionBadgeTitle: 'チャットに感情バッジを表示',
   emotionBadgeDesc:
     'キャラクターの返答に感情ラベル（ふつう・うれしい・照れ・びっくり・困った・ドヤ）を小さく表示します。開いているチャット画面に即座に反映されます。',
@@ -393,6 +427,25 @@ const EN: PetTranslationDict = {
   personaPresetDesc:
     'Changing the preset saves immediately and resets the conversation for this character.',
   personaPreviewHeader: 'Preset Details (Read-Only Preview)',
+  appearanceLabel: 'Appearance (Self-Awareness)',
+  appearanceDesc:
+    'Visual traits the character knows about themselves. Shared once at the start of a chat as background context and mentioned only when natural (leave blank to omit).',
+  appearancePlaceholder:
+    '- Hair: ...\n- Eyes: ...\n- Outfit: ...\n- Distinctive features: ...',
+  appearanceGenerateButton: 'Auto-generate from master.png',
+  appearanceGeneratingButton: 'Analyzing...',
+  appearanceGeneratedDraftHint:
+    'Draft generated from master.png. Review or edit it, then click "Save & Apply".',
+  appearanceGeneratedPickedHint:
+    'Draft generated from the selected image. Review or edit it, then click "Save & Apply".',
+  appearanceGenerateError: 'Failed to auto-generate appearance summary.',
+  appearanceRecommendedHint: 'Recommended: 3–5 bullet lines, ~150–200 chars (⌘+Enter to save)',
+  appearanceDirtyHint: 'Unsaved changes (Press ⌘+Enter to save)',
+  appearancePackDefaultBadge: 'Pack default',
+  appearanceCustomizedBadge: 'Customized',
+  appearanceResetDefault: 'Reset to default',
+  appearanceClear: 'Clear',
+  appearanceSave: 'Save & Apply',
   customInstructionLabel: 'Additional Instructions (Custom)',
   customInstructionDesc:
     'Optionally add extra guidance on how the character addresses you, quirks, or areas of expertise.',
@@ -403,7 +456,7 @@ const EN: PetTranslationDict = {
   customInstructionClear: 'Clear',
   customInstructionSave: 'Save & Apply',
   personaResetNote:
-    'Changing the personality preset or custom instructions automatically resets the active chat history for that character so the new persona takes effect on the next message (other characters\' histories are kept).',
+    'Changing the personality preset, appearance, or custom instructions automatically resets the active chat history for that character so the updated settings take effect on the next message (other characters\' histories are kept).',
   emotionBadgeTitle: 'Show emotion badges in chat',
   emotionBadgeDesc:
     'Display a small emotion label (Neutral, Happy, Shy, Surprised, Troubled, Smug) on character replies. Updates open chat windows immediately.',

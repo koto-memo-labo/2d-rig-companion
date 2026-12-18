@@ -5,6 +5,7 @@ const DEFAULT_CHARACTER_KEY = 'default';
 const DEFAULT_PRESET_ID = 'friendly';
 const DEFAULT_LOCALE = 'ja';
 const MAX_CUSTOM_INSTRUCTION_LENGTH = 500;
+const MAX_APPEARANCE_LENGTH = 300;
 const MAX_CHARACTER_NAME_LENGTH = 80;
 const MAX_CHARACTER_ID_LENGTH = 128;
 const FORBIDDEN_CHARACTER_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -83,6 +84,18 @@ const PET_RESPONSE_JSON_SCHEMA = deepFreeze({
       minimum: 0,
       maximum: 1,
       description: 'Emotion intensity from 0.0 to 1.0 (optional).',
+    },
+  },
+});
+
+const APPEARANCE_GENERATION_JSON_SCHEMA = deepFreeze({
+  type: 'object',
+  additionalProperties: false,
+  required: ['appearance'],
+  properties: {
+    appearance: {
+      type: 'string',
+      description: 'Concise bullet-point summary of the character visual appearance.',
     },
   },
 });
@@ -208,6 +221,10 @@ function getResponseJsonSchema() {
   return cloneJson(PET_RESPONSE_JSON_SCHEMA);
 }
 
+function getAppearanceGenerationJsonSchema() {
+  return cloneJson(APPEARANCE_GENERATION_JSON_SCHEMA);
+}
+
 function isValidCharacterId(value) {
   if (typeof value !== 'string') return false;
   if (value.length === 0 || value.trim() !== value) return false;
@@ -289,6 +306,67 @@ function normalizeCustomInstruction(value) {
   return chars.slice(0, MAX_CUSTOM_INSTRUCTION_LENGTH).join('');
 }
 
+function normalizeAppearance(value) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) {
+    return '';
+  }
+  const chars = Array.from(normalized);
+  if (chars.length <= MAX_APPEARANCE_LENGTH) {
+    return normalized;
+  }
+  return chars.slice(0, MAX_APPEARANCE_LENGTH).join('');
+}
+
+function buildAppearanceGenerationPrompt(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const locale = resolveLocaleKey(opts.locale);
+  const rawFileName =
+    typeof opts.imageRelativePath === 'string' && opts.imageRelativePath.trim()
+      ? opts.imageRelativePath.trim()
+      : 'master.png';
+  const safeName = normalizeCharacterName(opts.characterName);
+
+  if (locale === 'en') {
+    const subjectLine = safeName
+      ? `Inspect the character illustration "${rawFileName}" for "${safeName}" in the current workspace directory.`
+      : `Inspect the character illustration "${rawFileName}" in the current workspace directory.`;
+    return [
+      subjectLine,
+      'Summarize only the visible character appearance into a concise bullet list (3 to 5 bullet lines, within 150-200 characters total if possible; concise and natural).',
+      'Use this item template:',
+      '- Hair: (hairstyle and color)',
+      '- Eyes: (eye color and notable traits such as heterochromia)',
+      '- Outfit: (main clothing and colors)',
+      '- Distinctive features: (ears, tail, accessories, props, etc. — omit if none)',
+      'Rules:',
+      '- Include distinctive traits like heterochromia, animal ears, tail, ribbons, glasses, or accessories without omission.',
+      '- Do not mention background color, image quality, canvas framing, or pose.',
+      '- Output ONLY the bullet list in the "appearance" JSON field with no preamble or commentary.',
+    ].join('\n');
+  }
+
+  const subjectLine = safeName
+    ? `現在のワークスペース内にあるキャラクター画像「${rawFileName}」（キャラクター名: ${safeName}）を確認してください。`
+    : `現在のワークスペース内にあるキャラクター画像「${rawFileName}」を確認してください。`;
+  return [
+    subjectLine,
+    '画像から読み取れるキャラクターの容姿だけを簡潔に要約し、JSON の "appearance" フィールドに格納してください。',
+    '分量と形式のルール:',
+    '- 全体で150〜200文字以内、箇条書き3〜5行にまとめること。',
+    '- 以下の項目テンプレートを使用すること:',
+    '  - 髪型・髪色：...',
+    '  - 目：...',
+    '  - 服装：...',
+    '  - 特徴パーツ：...（耳・尻尾・小物・装飾などがある場合のみ。無ければ省略可）',
+    '- オッドアイ、獣耳、尻尾、特徴的な小物や装飾があれば漏れなく反映すること。',
+    '- 背景色・画質・ポーズ（正面Aポーズ等）の説明や、前置き・補足文は書かないこと。',
+  ].join('\n');
+}
+
 function createDefaultPersonas() {
   return {};
 }
@@ -298,6 +376,7 @@ function buildPersonaInstruction(options = {}) {
   const locale = resolveLocaleKey(opts.locale);
   const safeName = normalizeCharacterName(opts.characterName);
   const preset = resolvePreset(opts.presetId, locale);
+  const appearance = normalizeAppearance(opts.appearance);
   const extra = normalizeCustomInstruction(opts.customInstruction);
 
   if (locale === 'en') {
@@ -316,6 +395,16 @@ function buildPersonaInstruction(options = {}) {
         preset.prompt,
       ].join('\n'),
     ];
+
+    if (appearance) {
+      sections.push(
+        [
+          '[My Appearance]',
+          appearance,
+          'Note: Keep this as background knowledge about yourself. Do not unnaturally bring up your appearance on every reply; mention it only when the user brings up your looks or when it fits the conversation naturally. If [Additional Instructions] overrides or supplements your appearance, prioritize [Additional Instructions].',
+        ].join('\n')
+      );
+    }
 
     if (extra) {
       sections.push(['[Additional Instructions]', extra].join('\n'));
@@ -347,6 +436,16 @@ function buildPersonaInstruction(options = {}) {
       '\n'
     ),
   ];
+
+  if (appearance) {
+    sections.push(
+      [
+        '【自分の容姿】',
+        appearance,
+        '※これは前提知識として把握しておき、毎回不自然に外見を語らず、ユーザーから見た目に触れられたときや文脈上自然な場面でのみ言及してください。[追加の指示]に見た目に関する上書き・補足がある場合はそちらを優先してください。',
+      ].join('\n')
+    );
+  }
 
   if (extra) {
     sections.push(['[追加の指示]', extra].join('\n'));
@@ -380,6 +479,7 @@ module.exports = {
   DEFAULT_PRESET_ID,
   DEFAULT_LOCALE,
   MAX_CUSTOM_INSTRUCTION_LENGTH,
+  MAX_APPEARANCE_LENGTH,
   MAX_CHARACTER_NAME_LENGTH,
   MAX_CHARACTER_ID_LENGTH,
   FORBIDDEN_CHARACTER_KEYS,
@@ -387,6 +487,7 @@ module.exports = {
   EMOTION_IDS,
   EMOTION_LABELS_JA,
   PET_RESPONSE_JSON_SCHEMA,
+  APPEARANCE_GENERATION_JSON_SCHEMA,
   PERSONA_PRESETS,
   LEGACY_PRESET_ID_MAP,
   isValidEmotion,
@@ -394,6 +495,7 @@ module.exports = {
   getEmotionLabel,
   getEmotionLabels,
   getResponseJsonSchema,
+  getAppearanceGenerationJsonSchema,
   isValidCharacterId,
   normalizeCharacterId,
   normalizeCharacterName,
@@ -402,6 +504,8 @@ module.exports = {
   normalizePresetId,
   resolvePreset,
   normalizeCustomInstruction,
+  normalizeAppearance,
+  buildAppearanceGenerationPrompt,
   createDefaultPersonas,
   buildPersonaInstruction,
   buildInitialTurnPrompt,

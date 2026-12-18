@@ -250,6 +250,7 @@ export function PetApp() {
           name: names[petLang] ?? resolvePackCopy(c, petLang).name,
           names,
           rigUrl: c.rigUrl,
+          ...(c.appearance ? { appearance: c.appearance } : {}),
         };
       }),
     [petLang]

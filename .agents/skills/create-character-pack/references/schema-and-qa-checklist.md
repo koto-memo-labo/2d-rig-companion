@@ -16,6 +16,7 @@ Verify every item in `src/characters/<pack-id>/pack.json`:
 - [ ] **Non-empty `avatar.candidates`**: Startup parser in `src/characters/registry.ts` throws if `avatar.candidates` is missing or `[]`. Include `["avatar.png"]` (with `badgeStyle: "portrait"` or `"icon"`).
 - [ ] **`render.bangsShadow` present**: Both `alpha` (finite number, typically `0.10–0.22`, or `0` to disable) and `offsetY` (finite canvas px, typically `10–18`) are required.
 - [ ] **`i18n` completeness**: Both `"zh-CN"` and `"en"` are **mandatory**. Every locale block included (`"zh-CN"`, `"en"`, and any optional `"zh-TW"`, `"ja"`, `"ko"`) must define all **5** non-empty strings: `name`, `studioTitle`, `tagline`, `featureHint`, `keywords`.
+- [ ] **Optional `appearance` summary**: When authoring a new pack, include a concise 150–200 character, 3–5 bullet-line appearance summary derived once from `master.png` (`髪型・髪色`, `目`, `服装`, `特徴パーツ`) with all distinctive traits (heterochromia, ears, tail, accessories) captured. Existing packs without `appearance` remain fully valid.
 - [ ] **Optional `props[]` validity**: Each prop must have non-empty `id` (matching a `prop_*` part in `rig.json`), `icon`, valid `attach` (`head`, `head_float`, `hand_R`, `hand_L`, `shoulder_R`, `shoulder_L`), and `label` containing non-empty `"zh-CN"` and `"en"` strings.
 
 ---

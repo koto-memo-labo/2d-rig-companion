@@ -561,3 +561,63 @@ test('normalizeSettings and setSleep ignore prototype-pollution keys at all nest
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('setPersona persists, preserves, clears, and resets optional character appearance overrides', () => {
+  const tmpDir = makeTempDir();
+  try {
+    const store = createPetSettingsStore({ userDataPath: tmpDir });
+
+    // Default persona omits appearance key (falls back to pack.json default at runtime)
+    assert.equal(Object.prototype.hasOwnProperty.call(store.getPersona('alpha'), 'appearance'), false);
+
+    // Save custom appearance
+    const withAppearance = store.setPersona('alpha', {
+      appearance: '  - 髪型・髪色：黒髪ロング\r\n- 目：赤い瞳  ',
+    });
+    assert.deepEqual(withAppearance.personas.alpha, {
+      presetId: DEFAULT_PRESET_ID,
+      customInstruction: '',
+      appearance: '- 髪型・髪色：黒髪ロング\n- 目：赤い瞳',
+    });
+
+    // Updating presetId preserves appearance
+    store.setPersona('alpha', { presetId: 'cool' });
+    assert.deepEqual(store.getPersona('alpha'), {
+      presetId: 'cool',
+      customInstruction: '',
+      appearance: '- 髪型・髪色：黒髪ロング\n- 目：赤い瞳',
+    });
+
+    // Explicit empty string disables appearance override cleanly
+    store.setPersona('alpha', { appearance: '   ' });
+    assert.deepEqual(store.getPersona('alpha'), {
+      presetId: 'cool',
+      customInstruction: '',
+      appearance: '',
+    });
+
+    // Passing null removes override key so runtime inherits pack.json default again
+    store.setPersona('alpha', { appearance: null });
+    assert.deepEqual(store.getPersona('alpha'), {
+      presetId: 'cool',
+      customInstruction: '',
+    });
+    assert.equal(Object.prototype.hasOwnProperty.call(store.getPersona('alpha'), 'appearance'), false);
+
+    // Invalid appearance type on disk is dropped safely
+    fs.writeFileSync(
+      store.filePath,
+      JSON.stringify({
+        schemaVersion: 4,
+        personas: { alpha: { presetId: 'friendly', customInstruction: '', appearance: 12345 } },
+      }),
+      'utf8'
+    );
+    assert.deepEqual(store.getPersona('alpha'), {
+      presetId: 'friendly',
+      customInstruction: '',
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

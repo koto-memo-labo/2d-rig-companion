@@ -77,6 +77,7 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
   assert.deepEqual(Object.keys(harness.exposed), ['petSettingsAPI']);
   const api = harness.exposed.petSettingsAPI;
   assert.deepEqual(Object.keys(api).sort(), [
+    'generateAppearance',
     'getState',
     'onStateUpdated',
     'refreshModels',
@@ -97,9 +98,13 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
   await api.setPersona('avatar-a', {
     presetId: 'tsundere',
     customInstruction: '語尾は短めでお願いします',
+    appearance: '- 髪型・髪色：黒髪ロング',
     unexpectedField: 'should-be-dropped',
   });
+  await api.setPersona('avatar-a', { appearance: null });
   await api.setPersona(12345, null);
+  await api.generateAppearance('avatar-a');
+  await api.generateAppearance(12345);
   await api.setShowEmotionBadge(true);
   await api.setShowEmotionBadge(0);
   await api.setSleep({
@@ -121,9 +126,22 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
     { channel: 'pet-settings:set-model', args: [null] },
     {
       channel: 'pet-settings:set-persona',
-      args: ['avatar-a', { presetId: 'tsundere', customInstruction: '語尾は短めでお願いします' }],
+      args: [
+        'avatar-a',
+        {
+          presetId: 'tsundere',
+          customInstruction: '語尾は短めでお願いします',
+          appearance: '- 髪型・髪色：黒髪ロング',
+        },
+      ],
+    },
+    {
+      channel: 'pet-settings:set-persona',
+      args: ['avatar-a', { appearance: null }],
     },
     { channel: 'pet-settings:set-persona', args: ['', {}] },
+    { channel: 'pet-settings:generate-appearance', args: ['avatar-a'] },
+    { channel: 'pet-settings:generate-appearance', args: [''] },
     { channel: 'pet-settings:set-show-emotion-badge', args: [true] },
     { channel: 'pet-settings:set-show-emotion-badge', args: [false] },
     {
@@ -562,11 +580,19 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     destroy() {}
   }
 
+  let mockDialogResult = { canceled: true, filePaths: [] };
+  const dialogCalls = [];
   const mockElectron = {
     app: mockApp,
     BrowserWindow: MockBrowserWindow,
     Menu: mockMenu,
     Tray: MockTray,
+    dialog: {
+      showOpenDialog(_parentWin, options) {
+        dialogCalls.push(options);
+        return Promise.resolve(mockDialogResult);
+      },
+    },
     globalShortcut: {
       register: () => true,
       unregisterAll() {},
@@ -646,6 +672,17 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
       return true;
     },
     dispose: () => {},
+    generateAppearanceFromImage: (imagePath, opts = {}) =>
+      Promise.resolve({
+        characterId: opts.characterId || DEFAULT_CHARACTER_KEY,
+        status: 'SUCCESS',
+        appearance: `- 髪型・髪色：画像(${path.basename(imagePath)})由来の青髪`,
+        structured: true,
+        durationSeconds: 1.2,
+        model: opts.model || null,
+        elapsedMs: 1200,
+        retriedWithoutSchema: false,
+      }),
     sendMessage: (text, opts = {}) => {
       const charId = opts.characterId || DEFAULT_CHARACTER_KEY;
       return new Promise((resolve, reject) => {
@@ -1143,6 +1180,101 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     if (process.platform === 'darwin') {
       assert.ok(appMenus.length >= 3);
     }
+
+    // Appearance two-layer fallback (pack default -> user override -> explicit clear -> null reset) & generate-appearance IPC
+    ipcListeners.get('pet:sync-tray')(petEvent, {
+      characterId: 'alpha-pack',
+      characters: [
+        {
+          id: 'alpha-pack',
+          name: 'アルファちゃん',
+          names: { ja: 'アルファちゃん', en: 'Alpha-chan' },
+          appearance: '- 髪型・髪色：銀髪セミロング\n- 目：青い瞳',
+        },
+        {
+          id: 'beta-pack',
+          name: 'ベータさん',
+        },
+      ],
+      webcamActive: false,
+      audioActive: false,
+    });
+
+    const settingsWithDefaultApp = ipcHandlers.get('pet-settings:get-state')(settingsEvent);
+    assert.equal(
+      settingsWithDefaultApp.availableCharacters[0].defaultAppearance,
+      '- 髪型・髪色：銀髪セミロング\n- 目：青い瞳'
+    );
+    assert.equal(settingsWithDefaultApp.availableCharacters[1].defaultAppearance, undefined);
+    assert.equal(settingsWithDefaultApp.maxAppearanceLength, 300);
+
+    // Chat send uses pack default appearance when user has not overridden
+    const sendPackApp = ipcHandlers.get('pet-chat:send')(chatEvent, '見た目について');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend.opts.appearance, '- 髪型・髪色：銀髪セミロング\n- 目：青い瞳');
+    pendingSend.resolve({ reply: 'はい！', response: 'はい！', emotion: 'happy', characterId: 'alpha-pack' });
+    pendingSend = null;
+    await sendPackApp;
+
+    // User edits appearance -> overrides default and resets conversation
+    const setAppRes = ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'alpha-pack', {
+      appearance: '- 髪型・髪色：黒髪ロング\n- 特徴パーツ：猫耳',
+    });
+    assert.equal(setAppRes.ok, true);
+    assert.equal(setAppRes.conversationReset, true);
+    assert.equal(conversationIds.has('alpha-pack'), false);
+
+    const sendCustomApp = ipcHandlers.get('pet-chat:send')(chatEvent, '上書き確認');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend.opts.appearance, '- 髪型・髪色：黒髪ロング\n- 特徴パーツ：猫耳');
+    pendingSend.resolve({ reply: 'にゃん', response: 'にゃん', emotion: 'happy', characterId: 'alpha-pack' });
+    pendingSend = null;
+    await sendCustomApp;
+
+    // Explicit clear ("") disables appearance injection
+    const clearAppRes = ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'alpha-pack', {
+      appearance: '',
+    });
+    assert.equal(clearAppRes.ok, true);
+    assert.equal(clearAppRes.conversationReset, true);
+    const sendClearedApp = ipcHandlers.get('pet-chat:send')(chatEvent, '無効化確認');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(pendingSend.opts.appearance, '');
+    pendingSend.resolve({ reply: 'ok', response: 'ok', emotion: 'neutral', characterId: 'alpha-pack' });
+    pendingSend = null;
+    await sendClearedApp;
+
+    // Resetting override with null reverts to pack default
+    const resetAppRes = ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'alpha-pack', {
+      appearance: null,
+    });
+    assert.equal(resetAppRes.ok, true);
+    assert.equal(resetAppRes.conversationReset, true);
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(resetAppRes.state.personas['alpha-pack'], 'appearance'),
+      false
+    );
+
+    // generate-appearance opens file picker when assets-src/<id>/master.png does not exist
+    mockDialogResult = { canceled: true, filePaths: [] };
+    const genCancelRes = await ipcHandlers.get('pet-settings:generate-appearance')(
+      settingsEvent,
+      'alpha-pack'
+    );
+    assert.deepEqual(genCancelRes, { ok: false, cancelled: true });
+    assert.equal(dialogCalls.length, 1);
+
+    const pickedImagePath = path.join(tmpDir, 'picked-master.png');
+    fs.writeFileSync(pickedImagePath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    mockDialogResult = { canceled: false, filePaths: [pickedImagePath] };
+    const genPickedRes = await ipcHandlers.get('pet-settings:generate-appearance')(
+      settingsEvent,
+      'alpha-pack'
+    );
+    assert.equal(genPickedRes.ok, true);
+    assert.equal(genPickedRes.sourceKind, 'picked');
+    assert.equal(genPickedRes.sourcePath, pickedImagePath);
+    assert.match(genPickedRes.appearance, /picked-master\.png/);
   } finally {
     mockApp.emit('before-quit');
     for (const fn of process.listeners('SIGTERM')) {

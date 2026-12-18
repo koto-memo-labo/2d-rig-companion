@@ -6,8 +6,11 @@ const path = require('node:path');
 const {
   DEFAULT_CHARACTER_KEY,
   DEFAULT_EMOTION,
+  buildAppearanceGenerationPrompt,
   buildInitialTurnPrompt,
+  getAppearanceGenerationJsonSchema,
   getResponseJsonSchema,
+  normalizeAppearance,
   normalizeEmotion,
 } = require('./petPersonas.cjs');
 
@@ -15,7 +18,9 @@ const DEFAULT_MAC_AGY_PATH = '/Applications/Gemini.app/Contents/Helpers/agy';
 const FALLBACK_AGY_COMMAND = 'agy';
 const PET_CHAT_WORKSPACE_DIRNAME = 'pet-chat-workspace';
 const DEFAULT_CHAT_TIMEOUT_MS = 90_000;
+const DEFAULT_APPEARANCE_TIMEOUT_MS = 90_000;
 const DEFAULT_MODELS_TIMEOUT_MS = 30_000;
+const SAFE_IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const DEFAULT_KILL_GRACE_MS = 3_000;
 const MIN_RETRY_REMAINING_TIMEOUT_MS = 500;
 const ANSI_ESCAPE_RE = /\x1B\[[0-9;?]*[ -/]*[@-~]/g;
@@ -326,6 +331,96 @@ function parseChatJsonOutput(stdout) {
   };
 }
 
+/**
+ * Safely parse JSON output returned by one-shot appearance generation via `agy`.
+ */
+function parseAppearanceJsonOutput(stdout) {
+  if (typeof stdout !== 'string' || !stdout.trim()) {
+    throw createCodedError('Empty JSON output from agy', 'INVALID_JSON');
+  }
+
+  const trimmed = stdout.replace(ANSI_ESCAPE_RE, '').trim();
+  let parsed = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines.length > 1) {
+      try {
+        parsed = JSON.parse(lines[lines.length - 1]);
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw createCodedError('Invalid JSON payload from agy', 'INVALID_JSON');
+  }
+
+  const rawStatus = typeof parsed.status === 'string' ? parsed.status.trim() : '';
+  const normalizedStatus = rawStatus.toLowerCase();
+  const isSuccessStatus =
+    normalizedStatus === '' ||
+    normalizedStatus === 'success' ||
+    normalizedStatus === 'ok' ||
+    normalizedStatus === 'completed';
+
+  if (!isSuccessStatus) {
+    const detail =
+      (typeof parsed.error === 'string' && parsed.error.trim()) ||
+      (typeof parsed.message === 'string' && parsed.message.trim()) ||
+      (typeof parsed.response === 'string' && parsed.response.trim()) ||
+      `agy returned error status: ${rawStatus}`;
+    throw createCodedError(detail, 'AGY_STATUS_ERROR', {
+      status: rawStatus,
+      payload: parsed,
+    });
+  }
+
+  let candidate = '';
+  let structured = false;
+  if (
+    isPlainObject(parsed.structured_output) &&
+    typeof parsed.structured_output.appearance === 'string' &&
+    parsed.structured_output.appearance.trim()
+  ) {
+    candidate = parsed.structured_output.appearance;
+    structured = true;
+  } else {
+    const parsedFromResponse = tryParseJsonObjectFromText(parsed.response);
+    if (
+      isPlainObject(parsedFromResponse) &&
+      typeof parsedFromResponse.appearance === 'string' &&
+      parsedFromResponse.appearance.trim()
+    ) {
+      candidate = parsedFromResponse.appearance;
+      structured = true;
+    } else if (typeof parsed.response === 'string') {
+      candidate = parsed.response;
+    }
+  }
+
+  const appearance = normalizeAppearance(candidate);
+  if (!appearance) {
+    throw createCodedError('Empty appearance description from agy', 'EMPTY_APPEARANCE');
+  }
+
+  return {
+    status: rawStatus || 'success',
+    appearance,
+    structured,
+    durationSeconds:
+      typeof parsed.duration_seconds === 'number' && Number.isFinite(parsed.duration_seconds)
+        ? parsed.duration_seconds
+        : null,
+    raw: parsed,
+  };
+}
+
 class PetAgyClient {
   /**
    * @param {{
@@ -348,10 +443,16 @@ class PetAgyClient {
     this._spawn = options.spawn || childProcess.spawn;
     this._existsSync = options.existsSync || fs.existsSync;
     this._mkdirSync = options.mkdirSync || fs.mkdirSync;
+    this._copyFileSync = options.copyFileSync || fs.copyFileSync;
+    this._rmSync = options.rmSync || fs.rmSync;
     this._defaultTimeoutMs =
       typeof options.defaultTimeoutMs === 'number' && options.defaultTimeoutMs > 0
         ? options.defaultTimeoutMs
         : DEFAULT_CHAT_TIMEOUT_MS;
+    this._appearanceTimeoutMs =
+      typeof options.appearanceTimeoutMs === 'number' && options.appearanceTimeoutMs > 0
+        ? options.appearanceTimeoutMs
+        : DEFAULT_APPEARANCE_TIMEOUT_MS;
     this._modelsTimeoutMs =
       typeof options.modelsTimeoutMs === 'number' && options.modelsTimeoutMs > 0
         ? options.modelsTimeoutMs
@@ -406,6 +507,7 @@ class PetAgyClient {
     };
 
     this._activeChatTask = null;
+    this._activeAppearanceTask = null;
     this._activeModelsTask = null;
     this._activeModelsPromise = null;
     this._trackedTerminations = new Set();
@@ -797,6 +899,12 @@ class PetAgyClient {
       personaObj && typeof personaObj.customInstruction === 'string'
         ? personaObj.customInstruction
         : opts.customInstruction;
+    const appearance =
+      typeof opts.appearance === 'string'
+        ? opts.appearance
+        : personaObj && typeof personaObj.appearance === 'string'
+          ? personaObj.appearance
+          : '';
 
     const conversationId = this.getConversationId(characterId);
     const isInitialTurn = !conversationId;
@@ -805,6 +913,7 @@ class PetAgyClient {
           characterId,
           characterName,
           presetId,
+          appearance,
           customInstruction,
           locale: opts.locale,
           userMessage: prompt,
@@ -1010,6 +1119,247 @@ class PetAgyClient {
     }
   }
 
+  /**
+   * Generate a concise appearance summary from a local character image (e.g. master.png)
+   * using a stateless, one-shot sandboxed `agy` invocation (never pollutes chat conversation_id).
+   */
+  async generateAppearanceFromImage(imagePath, options = {}) {
+    if (this._disposed) {
+      throw createCodedError('PetAgyClient has been disposed', 'CLIENT_DISPOSED');
+    }
+
+    if (typeof imagePath !== 'string' || !imagePath.trim()) {
+      throw createCodedError('Image path must be a non-empty string', 'IMAGE_NOT_FOUND');
+    }
+
+    const resolvedImagePath = path.resolve(imagePath.trim());
+    if (!safeExists(this._existsSync, resolvedImagePath)) {
+      throw createCodedError(`Image file not found: ${resolvedImagePath}`, 'IMAGE_NOT_FOUND');
+    }
+
+    if (this._activeAppearanceTask) {
+      throw createCodedError('An appearance generation request is already in progress', 'BUSY');
+    }
+
+    const opts = isPlainObject(options) ? options : {};
+    const characterId = normalizeCharacterKey(opts.characterId);
+    const characterName = typeof opts.characterName === 'string' ? opts.characterName : '';
+    const model = typeof opts.model === 'string' && opts.model.trim() ? opts.model.trim() : null;
+    const explicitEffort =
+      typeof opts.effort === 'string' && opts.effort.trim() ? opts.effort.trim() : null;
+    const effectiveEffort = explicitEffort || (model ? null : 'low');
+    const timeoutMs =
+      typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0
+        ? opts.timeoutMs
+        : this._appearanceTimeoutMs;
+    const useJsonSchema = opts.useJsonSchema !== false;
+
+    const workspaceRoot = this.ensureWorkspaceDir();
+    const rawExt = path.extname(resolvedImagePath).toLowerCase();
+    const safeExt = SAFE_IMAGE_EXTENSIONS.has(rawExt) ? rawExt : '.png';
+    const tmpSubdirName = `.tmp-appearance-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    const tmpDir = path.join(workspaceRoot, tmpSubdirName);
+    const tmpFileName = `master${safeExt}`;
+    const tmpFilePath = path.join(tmpDir, tmpFileName);
+    const imageRelativePath = `./${tmpSubdirName}/${tmpFileName}`;
+
+    try {
+      this._mkdirSync(tmpDir, { recursive: true });
+      this._copyFileSync(resolvedImagePath, tmpFilePath);
+    } catch (err) {
+      try {
+        this._rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+      throw createCodedError(
+        `Failed to stage image for appearance generation: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        'IMAGE_STAGE_ERROR',
+        { cause: err }
+      );
+    }
+
+    const effectivePrompt = buildAppearanceGenerationPrompt({
+      imageRelativePath,
+      characterName,
+      locale: opts.locale,
+    });
+    const schemaJson = useJsonSchema ? JSON.stringify(getAppearanceGenerationJsonSchema()) : null;
+
+    const buildArgs = (includeSchema) => {
+      const args = [
+        '-p',
+        effectivePrompt,
+        '--output-format',
+        'json',
+        '--sandbox',
+        '--disable-slash-commands',
+      ];
+      if (includeSchema && schemaJson) {
+        args.push('--json-schema', schemaJson);
+      }
+      if (effectiveEffort) {
+        args.push('--effort', effectiveEffort);
+      }
+      if (model) {
+        args.push('--model', model);
+      }
+      return args;
+    };
+
+    const binPath = this.resolveBinaryPath();
+    this._log(
+      `agy appearance start bin=${binPath} characterId=${characterId} model=${
+        model || 'default'
+      } useJsonSchema=${useJsonSchema}`
+    );
+
+    const startedAt = Date.now();
+    const deadline = startedAt + timeoutMs;
+    const minRetryRemainingMs = Math.max(
+      1,
+      Math.min(MIN_RETRY_REMAINING_TIMEOUT_MS, Math.floor(timeoutMs * 0.25))
+    );
+
+    const appearanceSession = {
+      kind: 'appearance',
+      cancelled: false,
+      cancelReason: null,
+      currentProcessTask: null,
+      cancel(reason = 'agy appearance request cancelled') {
+        this.cancelled = true;
+        this.cancelReason = reason;
+        if (this.currentProcessTask) {
+          this.currentProcessTask.cancel(reason);
+        }
+      },
+    };
+    this._activeAppearanceTask = appearanceSession;
+
+    const executeAttempt = async (includeSchema, attemptTimeoutMs) => {
+      if (appearanceSession.cancelled || this._disposed) {
+        throw createCodedError(
+          appearanceSession.cancelReason ||
+            (this._disposed ? 'agy client disposed' : 'agy appearance request cancelled'),
+          'CANCELLED'
+        );
+      }
+
+      let attemptTask = null;
+      try {
+        const result = await this._runProcess(buildArgs(includeSchema), {
+          timeoutMs: attemptTimeoutMs,
+          taskKind: 'appearance',
+          onTaskCreated: (task) => {
+            attemptTask = task;
+            appearanceSession.currentProcessTask = task;
+            if (appearanceSession.cancelled) {
+              task.cancel(appearanceSession.cancelReason || 'agy appearance request cancelled');
+            }
+          },
+        });
+
+        if (result.code !== 0) {
+          if (result.stdout && result.stdout.trim()) {
+            try {
+              parseAppearanceJsonOutput(result.stdout);
+            } catch (parsedErr) {
+              if (parsedErr && parsedErr.code === 'AGY_STATUS_ERROR') {
+                if (typeof parsedErr.stderr !== 'string') {
+                  parsedErr.stderr = result.stderr;
+                }
+                throw parsedErr;
+              }
+            }
+          }
+          const detail =
+            result.stderr.trim() ||
+            `agy exited with code ${result.code}${
+              result.signal ? ` (signal ${result.signal})` : ''
+            }`;
+          throw createCodedError(detail, 'AGY_EXIT_ERROR', {
+            exitCode: result.code,
+            signal: result.signal,
+            stderr: result.stderr,
+          });
+        }
+
+        const parsed = parseAppearanceJsonOutput(result.stdout);
+        return { result, parsed };
+      } finally {
+        if (appearanceSession.currentProcessTask === attemptTask) {
+          appearanceSession.currentProcessTask = null;
+        }
+      }
+    };
+
+    try {
+      let attemptOutcome;
+      let retriedWithoutSchema = false;
+
+      try {
+        attemptOutcome = await executeAttempt(useJsonSchema, timeoutMs);
+      } catch (firstErr) {
+        const canRetryWithoutSchema =
+          useJsonSchema &&
+          !appearanceSession.cancelled &&
+          !this._disposed &&
+          isJsonSchemaUnsupportedError(firstErr);
+
+        if (!canRetryWithoutSchema) {
+          throw firstErr;
+        }
+
+        const remainingMs = deadline - Date.now();
+        if (remainingMs < minRetryRemainingMs) {
+          throw firstErr;
+        }
+
+        retriedWithoutSchema = true;
+        attemptOutcome = await executeAttempt(false, remainingMs);
+      }
+
+      const { result, parsed } = attemptOutcome;
+      const totalElapsedMs = Date.now() - startedAt;
+      this._log(
+        `agy appearance ok bin=${result.binPath} characterId=${characterId} model=${
+          model || 'default'
+        } structured=${parsed.structured} retriedWithoutSchema=${retriedWithoutSchema} elapsedMs=${totalElapsedMs} appearanceChars=${Array.from(parsed.appearance).length}`
+      );
+
+      return {
+        characterId,
+        status: parsed.status,
+        appearance: parsed.appearance,
+        structured: parsed.structured,
+        durationSeconds: parsed.durationSeconds,
+        model,
+        elapsedMs: totalElapsedMs,
+        retriedWithoutSchema,
+      };
+    } catch (err) {
+      const elapsedMs = Date.now() - startedAt;
+      const message = err instanceof Error ? err.message : String(err);
+      this._log(
+        `agy appearance error bin=${binPath} characterId=${characterId} model=${
+          model || 'default'
+        } code=${(err && err.code) || 'UNKNOWN'} elapsedMs=${elapsedMs} error=${message}`
+      );
+      throw err;
+    } finally {
+      if (this._activeAppearanceTask === appearanceSession) {
+        this._activeAppearanceTask = null;
+      }
+      try {
+        this._rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp file cleanup failures
+      }
+    }
+  }
+
   cancelCurrent() {
     if (!this._activeChatTask) return false;
     const task = this._activeChatTask;
@@ -1027,6 +1377,12 @@ class PetAgyClient {
       const chatTask = this._activeChatTask;
       this._activeChatTask = null;
       chatTask.cancel('agy client disposed');
+    }
+
+    if (this._activeAppearanceTask) {
+      const appearanceTask = this._activeAppearanceTask;
+      this._activeAppearanceTask = null;
+      appearanceTask.cancel('agy client disposed');
     }
 
     if (this._activeModelsTask) {
@@ -1054,6 +1410,7 @@ module.exports = {
   FALLBACK_AGY_COMMAND,
   PET_CHAT_WORKSPACE_DIRNAME,
   DEFAULT_CHAT_TIMEOUT_MS,
+  DEFAULT_APPEARANCE_TIMEOUT_MS,
   DEFAULT_MODELS_TIMEOUT_MS,
   DEFAULT_KILL_GRACE_MS,
   resolveAgyBinaryPath,
@@ -1062,6 +1419,7 @@ module.exports = {
   parseStructuredReply,
   isJsonSchemaUnsupportedError,
   parseChatJsonOutput,
+  parseAppearanceJsonOutput,
   PetAgyClient,
   createPetAgyClient,
 };

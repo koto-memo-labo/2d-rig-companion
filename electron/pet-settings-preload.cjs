@@ -36,8 +36,17 @@ contextBridge.exposeInMainWorld('petSettingsAPI', {
       if (typeof patch.customInstruction === 'string') {
         safePatch.customInstruction = patch.customInstruction;
       }
+      if (typeof patch.appearance === 'string' || patch.appearance === null) {
+        safePatch.appearance = patch.appearance;
+      }
     }
     return ipcRenderer.invoke('pet-settings:set-persona', safeCharacterId, safePatch);
+  },
+  generateAppearance(characterId) {
+    return ipcRenderer.invoke(
+      'pet-settings:generate-appearance',
+      typeof characterId === 'string' ? characterId : ''
+    );
   },
   setShowEmotionBadge(enabled) {
     return ipcRenderer.invoke('pet-settings:set-show-emotion-badge', Boolean(enabled));

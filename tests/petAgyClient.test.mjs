@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
@@ -12,6 +14,7 @@ const {
   createPetAgyClient,
   isJsonSchemaUnsupportedError,
   normalizeIntensity,
+  parseAppearanceJsonOutput,
   parseChatJsonOutput,
   parseModelsOutput,
   parseStructuredReply,
@@ -1140,4 +1143,173 @@ test('sendMessage respects cancelCurrent and shared timeout budget during schema
     (err) => err.code === 'AGY_EXIT_ERROR'
   );
   assert.equal(budgetSpawns, 1);
+});
+
+test('sendMessage injects appearance on initial turn only and never leaks appearance text into logs', async () => {
+  const calls = [];
+  const logs = [];
+  let turn = 0;
+
+  const client = createPetAgyClient({
+    userDataPath: '/virtual/appearance-chat',
+    existsSync: () => false,
+    mkdirSync: () => {},
+    debugLog: (msg) => logs.push(msg),
+    spawn: (_bin, args) => {
+      calls.push(args);
+      const idx = ++turn;
+      const child = createMockChild();
+      queueMicrotask(() => {
+        child.stdout.emit(
+          'data',
+          JSON.stringify({
+            conversation_id: 'conv-appearance-1',
+            status: 'SUCCESS',
+            structured_output: { reply: `reply-${idx}`, emotion: 'happy' },
+          })
+        );
+        child.finish(0);
+      });
+      return child;
+    },
+  });
+
+  const secretAppearance = '- 髪型・髪色：秘密のピンクツインテール\n- 目：金色の瞳';
+  await client.sendMessage('こんにちは', {
+    characterId: 'char-app',
+    characterName: 'ミミ',
+    appearance: secretAppearance,
+    persona: { presetId: 'friendly', customInstruction: '語尾はにゃん' },
+  });
+  await client.sendMessage('元気？', {
+    characterId: 'char-app',
+    characterName: 'ミミ',
+    appearance: secretAppearance,
+    persona: { presetId: 'friendly', customInstruction: '語尾はにゃん' },
+  });
+
+  const firstPrompt = calls[0][calls[0].indexOf('-p') + 1];
+  const secondPrompt = calls[1][calls[1].indexOf('-p') + 1];
+  assert.ok(firstPrompt.includes('【自分の容姿】'));
+  assert.ok(firstPrompt.includes(secretAppearance));
+  assert.equal(secondPrompt, '元気？');
+  assert.equal(logs.join('\n').includes('秘密のピンクツインテール'), false);
+});
+
+test('parseAppearanceJsonOutput handles structured_output, response JSON, plain fallback, and empty errors', () => {
+  const fromStructured = parseAppearanceJsonOutput(
+    JSON.stringify({
+      status: 'SUCCESS',
+      structured_output: {
+        appearance: '- 髪型・髪色：青髪ショート\n- 目：琥珀色',
+      },
+    })
+  );
+  assert.equal(fromStructured.appearance, '- 髪型・髪色：青髪ショート\n- 目：琥珀色');
+  assert.equal(fromStructured.structured, true);
+
+  const fromFenced = parseAppearanceJsonOutput(
+    JSON.stringify({
+      status: 'SUCCESS',
+      response: '```json\n{"appearance":"- 髪型・髪色：黒髪ロング"}\n```',
+    })
+  );
+  assert.equal(fromFenced.appearance, '- 髪型・髪色：黒髪ロング');
+  assert.equal(fromFenced.structured, true);
+
+  const fromPlain = parseAppearanceJsonOutput(
+    JSON.stringify({
+      status: 'SUCCESS',
+      response: '- 髪型・髪色：金髪ウェーブ\n- 目：緑',
+    })
+  );
+  assert.equal(fromPlain.appearance, '- 髪型・髪色：金髪ウェーブ\n- 目：緑');
+  assert.equal(fromPlain.structured, false);
+
+  assert.throws(
+    () =>
+      parseAppearanceJsonOutput(
+        JSON.stringify({
+          status: 'SUCCESS',
+          response: '   ',
+        })
+      ),
+    (err) => err.code === 'EMPTY_APPEARANCE'
+  );
+});
+
+test('generateAppearanceFromImage stages temp image inside workspace, cleans up, stays stateless, and supports schema retry', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-agy-appearance-test-'));
+  try {
+    const sourceImage = path.join(tmpRoot, 'master.png');
+    fs.writeFileSync(sourceImage, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const workspaceDir = path.join(tmpRoot, 'ws');
+    const calls = [];
+    let stagedFileExistedDuringSpawn = false;
+    let attempt = 0;
+
+    const client = createPetAgyClient({
+      workspaceDir,
+      initialConversationIds: { 'char-1': 'existing-conv-id' },
+      spawn: (_bin, args, spawnOpts) => {
+        attempt += 1;
+        calls.push({ args, cwd: spawnOpts.cwd });
+        const prompt = args[args.indexOf('-p') + 1];
+        const match = prompt.match(/\.\/(\.tmp-appearance-[^/]+)\/(master\.png)/);
+        assert.ok(match, 'Expected staged relative image path inside workspace');
+        const stagedFullPath = path.join(workspaceDir, match[1], match[2]);
+        stagedFileExistedDuringSpawn = fs.existsSync(stagedFullPath);
+
+        const child = createMockChild();
+        queueMicrotask(() => {
+          if (attempt === 1) {
+            child.stderr.emit('data', "unknown option '--json-schema'");
+            child.finish(1);
+          } else {
+            child.stdout.emit(
+              'data',
+              JSON.stringify({
+                conversation_id: 'ephemeral-conv-should-not-overwrite',
+                status: 'SUCCESS',
+                response: JSON.stringify({
+                  appearance: '- 髪型・髪色：銀髪ロング\n- 目：オッドアイ（青・金）\n- 服装：白いコート',
+                }),
+              })
+            );
+            child.finish(0);
+          }
+        });
+        return child;
+      },
+    });
+
+    const result = await client.generateAppearanceFromImage(sourceImage, {
+      characterId: 'char-1',
+      characterName: 'ルナ',
+      locale: 'ja',
+    });
+
+    assert.equal(stagedFileExistedDuringSpawn, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].args.includes('--conversation'), false);
+    assert.equal(calls[0].args.includes('--sandbox'), true);
+    assert.equal(calls[0].args.includes('--disable-slash-commands'), true);
+    assert.equal(calls[0].args.includes('--json-schema'), true);
+    assert.equal(calls[1].args.includes('--json-schema'), false);
+    assert.equal(result.retriedWithoutSchema, true);
+    assert.match(result.appearance, /オッドアイ/);
+    // Must not overwrite existing chat conversation_id
+    assert.equal(client.getConversationId('char-1'), 'existing-conv-id');
+    // Temporary staging directory must be cleaned up
+    assert.deepEqual(fs.readdirSync(workspaceDir), []);
+
+    // Missing image path fails cleanly with IMAGE_NOT_FOUND
+    await assert.rejects(
+      () => client.generateAppearanceFromImage(path.join(tmpRoot, 'missing.png')),
+      (err) => err.code === 'IMAGE_NOT_FOUND'
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

@@ -15,6 +15,7 @@ export interface PetCharacterOption {
   name: string;
   names?: Partial<Record<PetResolvedLanguage, string>>;
   rigUrl: string;
+  appearance?: string;
 }
 
 export interface PetPartStateMap {
@@ -213,11 +214,13 @@ export interface PetPersonaPreset {
 export interface PetPersonaSetting {
   presetId: string;
   customInstruction: string;
+  appearance?: string;
 }
 
 export interface PetPersonaPatch {
   presetId?: string;
   customInstruction?: string;
+  appearance?: string | null;
 }
 
 export interface PetChatUiSettings {
@@ -227,6 +230,7 @@ export interface PetChatUiSettings {
 export interface PetSettingsCharacterOption {
   id: string;
   name: string;
+  defaultAppearance?: string;
 }
 
 export interface PetSettingsState {
@@ -245,6 +249,7 @@ export interface PetSettingsState {
   personaPresets?: PetPersonaPreset[];
   defaultPresetId?: string;
   maxCustomInstructionLength?: number;
+  maxAppearanceLength?: number;
 }
 
 export interface PetSettingsActionResult {
@@ -252,6 +257,16 @@ export interface PetSettingsActionResult {
   error?: string;
   state?: PetSettingsState;
   conversationReset?: boolean;
+}
+
+export interface PetGenerateAppearanceResult {
+  ok: boolean;
+  appearance?: string;
+  sourcePath?: string;
+  sourceKind?: 'master' | 'picked';
+  cancelled?: boolean;
+  code?: string;
+  error?: string;
 }
 
 export interface PetSettingsElectronAPI {
@@ -262,6 +277,7 @@ export interface PetSettingsElectronAPI {
     characterId: string,
     patch: PetPersonaPatch
   ) => Promise<PetSettingsActionResult>;
+  generateAppearance: (characterId: string) => Promise<PetGenerateAppearanceResult>;
   setShowEmotionBadge: (enabled: boolean) => Promise<PetSettingsActionResult>;
   setSleep: (patch: PetSleepPatch) => Promise<PetSettingsActionResult>;
   refreshModels: () => Promise<PetSettingsActionResult>;

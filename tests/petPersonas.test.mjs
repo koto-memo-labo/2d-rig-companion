@@ -14,14 +14,18 @@ const {
   EMOTION_LABELS_JA,
   FORBIDDEN_CHARACTER_KEYS,
   LEGACY_PRESET_ID_MAP,
+  MAX_APPEARANCE_LENGTH,
   MAX_CHARACTER_ID_LENGTH,
   MAX_CHARACTER_NAME_LENGTH,
   MAX_CUSTOM_INSTRUCTION_LENGTH,
+  APPEARANCE_GENERATION_JSON_SCHEMA,
   PERSONA_PRESETS,
   PET_RESPONSE_JSON_SCHEMA,
+  buildAppearanceGenerationPrompt,
   buildInitialTurnPrompt,
   buildPersonaInstruction,
   createDefaultPersonas,
+  getAppearanceGenerationJsonSchema,
   getDefaultPresetId,
   getEmotionLabel,
   getEmotionLabels,
@@ -29,6 +33,7 @@ const {
   getResponseJsonSchema,
   isValidCharacterId,
   isValidEmotion,
+  normalizeAppearance,
   normalizeCharacterId,
   normalizeCharacterName,
   normalizeCustomInstruction,
@@ -345,6 +350,97 @@ test('buildPersonaInstruction and buildInitialTurnPrompt handle named and unname
   });
   assert.ok(enUnnamedPrompt.includes('You are conversing with the user as a desktop mascot.'));
   assert.equal(enUnnamedPrompt.includes('[Additional Instructions]'), false);
+  assert.equal(enUnnamedPrompt.includes('[My Appearance]'), false);
   assert.match(enUnnamedPrompt, /Playful & Casual/);
   assert.match(enUnnamedPrompt, /\[User Message\]\nPlan my day$/);
+});
+
+test('appearance normalization, prompt injection order, control guidance, and generation template work cleanly', () => {
+  assert.equal(MAX_APPEARANCE_LENGTH, 300);
+  assert.equal(normalizeAppearance(null), '');
+  assert.equal(normalizeAppearance(42), '');
+  assert.equal(normalizeAppearance('   \r\n  '), '');
+  assert.equal(
+    normalizeAppearance('  - 髪型・髪色：黒髪\r\n- 目：金と青のオッドアイ  '),
+    '- 髪型・髪色：黒髪\n- 目：金と青のオッドアイ'
+  );
+  const longAppearance = 'あ'.repeat(350);
+  assert.equal(Array.from(normalizeAppearance(longAppearance)).length, 300);
+
+  // Japanese prompt: 【自分の容姿】 appears after [キャラクター設定] and before [追加の指示]
+  const sampleAppearance = [
+    '- 髪型・髪色：銀髪のボブカット',
+    '- 目：右が赤・左が青のオッドアイ',
+    '- 服装：黒いセーラー服に青いリボン',
+    '- 特徴パーツ：白い猫耳と長い尻尾',
+  ].join('\n');
+
+  const jaInstruction = buildPersonaInstruction({
+    characterName: 'ルナ',
+    presetId: 'friendly',
+    appearance: sampleAppearance,
+    customInstruction: '今日は眼鏡をかけていることにしてください。',
+    locale: 'ja',
+  });
+  const charIdx = jaInstruction.indexOf('[キャラクター設定]');
+  const appIdx = jaInstruction.indexOf('【自分の容姿】');
+  const extraIdx = jaInstruction.indexOf('[追加の指示]');
+  const rulesIdx = jaInstruction.indexOf('[応答ルール]');
+  assert.ok(charIdx >= 0 && appIdx > charIdx && extraIdx > appIdx && rulesIdx > extraIdx);
+  assert.ok(jaInstruction.includes(sampleAppearance));
+  assert.match(jaInstruction, /前提知識として把握/);
+  assert.match(jaInstruction, /\[追加の指示\]に見た目に関する上書き・補足がある場合はそちらを優先/);
+
+  // Without appearance -> section omitted cleanly
+  const jaNoAppearance = buildPersonaInstruction({
+    characterName: 'ルナ',
+    presetId: 'friendly',
+    appearance: '   ',
+    locale: 'ja',
+  });
+  assert.equal(jaNoAppearance.includes('【自分の容姿】'), false);
+
+  // English prompt: [My Appearance] appears after [Character Settings] and before [Additional Instructions]
+  const enInstruction = buildPersonaInstruction({
+    characterName: 'Luna',
+    presetId: 'cool',
+    appearance: '- Hair: Silver bob\n- Eyes: Heterochromia (red & blue)',
+    customInstruction: 'Mention wearing glasses if asked.',
+    locale: 'en',
+  });
+  const enCharIdx = enInstruction.indexOf('[Character Settings]');
+  const enAppIdx = enInstruction.indexOf('[My Appearance]');
+  const enExtraIdx = enInstruction.indexOf('[Additional Instructions]');
+  const enRulesIdx = enInstruction.indexOf('[Response Rules]');
+  assert.ok(enCharIdx >= 0 && enAppIdx > enCharIdx && enExtraIdx > enAppIdx && enRulesIdx > enExtraIdx);
+  assert.match(enInstruction, /background knowledge/i);
+  assert.match(enInstruction, /prioritize \[Additional Instructions\]/i);
+
+  // Appearance generation schema & prompt
+  assert.equal(APPEARANCE_GENERATION_JSON_SCHEMA.type, 'object');
+  assert.deepEqual(APPEARANCE_GENERATION_JSON_SCHEMA.required, ['appearance']);
+  const schemaClone = getAppearanceGenerationJsonSchema();
+  assert.deepEqual(schemaClone, APPEARANCE_GENERATION_JSON_SCHEMA);
+  schemaClone.required.push('mutated');
+  assert.deepEqual(APPEARANCE_GENERATION_JSON_SCHEMA.required, ['appearance']);
+
+  const jaGenPrompt = buildAppearanceGenerationPrompt({
+    imageRelativePath: './.tmp/master.png',
+    characterName: 'ルナ',
+    locale: 'ja',
+  });
+  assert.ok(jaGenPrompt.includes('./.tmp/master.png'));
+  assert.ok(jaGenPrompt.includes('150〜200文字以内'));
+  assert.ok(jaGenPrompt.includes('箇条書き3〜5行'));
+  assert.ok(jaGenPrompt.includes('髪型・髪色'));
+  assert.ok(jaGenPrompt.includes('特徴パーツ'));
+
+  const enGenPrompt = buildAppearanceGenerationPrompt({
+    imageRelativePath: './.tmp/master.png',
+    characterName: 'Luna',
+    locale: 'en',
+  });
+  assert.ok(enGenPrompt.includes('./.tmp/master.png'));
+  assert.ok(enGenPrompt.includes('Hair:'));
+  assert.ok(enGenPrompt.includes('Distinctive features:'));
 });
