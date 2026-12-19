@@ -126,6 +126,7 @@ export type PetMainAction =
   | { type: 'lock-changed'; locked: boolean }
   | { type: 'nod-on-input-changed'; enabled: boolean }
   | { type: 'sleep-settings-changed'; sleep: PetSleepSettings }
+  | { type: 'chat-focus-changed'; focused: boolean }
   | {
       type: 'language-changed';
       language: PetLanguageSetting;

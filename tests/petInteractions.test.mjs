@@ -2042,3 +2042,137 @@ test('tail traveling-wave phase accumulation prevents FM phase jumps at high upt
     `expected rotBase clamped within ±${TAIL_MAX_ROT_RAD}, got ${out[2]}`
   );
 });
+
+test('chat focus suppresses sleep, startles sleeping pet awake, resets idle timer on blur/close, preserves sleep settings and chat states', () => {
+  const stepCtx = (nowMs, dt = 0.05) => ({
+    dt,
+    nowMs,
+    externalFaceActive: false,
+    audioActive: false,
+    cursorFollowEnabled: true,
+  });
+
+  // 1. Staying focused past drowsyStartSec + SLEEP_FULL_OFFSET_SEC never sleeps or spawns zzz
+  const focusCtrl = new PetInteractionController(0, () => 0.5);
+  assert.equal(focusCtrl.isChatFocused(), false);
+  focusCtrl.setChatFocused(true, 1000);
+  assert.equal(focusCtrl.isChatFocused(), true);
+
+  let sawZzzWhileFocused = false;
+  let lastFocusedRes;
+  for (let ms = 1100; ms <= 45000; ms += 100) {
+    lastFocusedRes = focusCtrl.step(createDefaultParams(), stepCtx(ms));
+    if (lastFocusedRes.spawns.some((s) => s.kind === 'zzz')) {
+      sawZzzWhileFocused = true;
+    }
+    assert.equal(lastFocusedRes.motion.eyeTightClose, 0, 'chat focus must keep eyeTightClose === 0');
+  }
+  assert.equal(focusCtrl.isCurrentlySleeping(), false);
+  assert.equal(lastFocusedRes.stateLabel, 'idle');
+  assert.equal(sawZzzWhileFocused, false);
+
+  // 3. Releasing focus after long session does NOT immediately sleep, then sleeps normally after drowsyStartSec
+  focusCtrl.setChatFocused(false, 45000);
+  assert.equal(focusCtrl.isChatFocused(), false);
+
+  let afterBlur1s;
+  let afterBlur20s;
+  let afterBlur26s;
+  let afterBlur36s;
+  for (let ms = 45100; ms <= 81000; ms += 100) {
+    const res = focusCtrl.step(createDefaultParams(), stepCtx(ms));
+    assert.equal(res.motion.eyeTightClose, 0);
+    if (ms === 46000) afterBlur1s = res;
+    if (ms === 65000) afterBlur20s = res;
+    if (ms === 71000) afterBlur26s = res;
+    if (ms === 81000) afterBlur36s = res;
+  }
+  assert.equal(afterBlur1s.stateLabel, 'idle', 'blur/close must not trigger instant sleep');
+  assert.equal(afterBlur20s.stateLabel, 'idle', 'pet stays awake before drowsyStartSec (22s)');
+  assert.equal(afterBlur26s.stateLabel, 'drowsy', 'pet enters drowsy after drowsyStartSec');
+  assert.equal(afterBlur36s.stateLabel, 'sleeping', 'pet enters sleeping after drowsyStartSec + 10s');
+  assert.equal(focusCtrl.isCurrentlySleeping(), true);
+
+  // 2. Transitioning false -> true while sleeping startles awake (waking + excl particle)
+  focusCtrl.setChatFocused(true, 81100);
+  assert.equal(focusCtrl.isChatFocused(), true);
+  let sawExclOnWake = false;
+  let sawWakingState = false;
+  let settledWakeRes;
+  for (let i = 1; i <= 25; i++) {
+    const res = focusCtrl.step(createDefaultParams(), stepCtx(81100 + i * 40, 0.04));
+    if (res.spawns.some((s) => s.kind === 'excl')) sawExclOnWake = true;
+    if (res.stateLabel === 'waking') sawWakingState = true;
+    assert.equal(res.motion.eyeTightClose, 0, 'waking from chat focus must keep eyeTightClose === 0');
+    settledWakeRes = res;
+  }
+  assert.equal(sawWakingState, true, 'expected waking state on chat focus while sleeping');
+  assert.equal(sawExclOnWake, true, 'expected excl particle on chat focus wake-up');
+  assert.equal(focusCtrl.isCurrentlySleeping(), false);
+  assert.equal(settledWakeRes.stateLabel, 'idle');
+
+  // reset() clears chatFocused back to false
+  focusCtrl.reset(90000);
+  assert.equal(focusCtrl.isChatFocused(), false);
+
+  // 4. Consistency with sleepEnabled = false and drowsyStartSeconds updates
+  const settingsCtrl = new PetInteractionController(0, () => 0.5);
+  settingsCtrl.setSleepSettings({ enabled: false, drowsyStartSeconds: 10 }, 0);
+  settingsCtrl.setChatFocused(true, 1000);
+  settingsCtrl.setChatFocused(false, 2000);
+  let disabledRes;
+  for (let ms = 2100; ms <= 30000; ms += 100) {
+    disabledRes = settingsCtrl.step(createDefaultParams(), stepCtx(ms));
+  }
+  assert.equal(settingsCtrl.isCurrentlySleeping(), false);
+  assert.equal(disabledRes.stateLabel, 'idle');
+
+  // Re-enable with 10s threshold while chat is focused: stays awake while focused, sleeps after blur
+  settingsCtrl.setChatFocused(true, 30000);
+  settingsCtrl.setSleepSettings({ enabled: true, drowsyStartSeconds: 10 }, 30000);
+  for (let ms = 30100; ms <= 55000; ms += 100) {
+    const res = settingsCtrl.step(createDefaultParams(), stepCtx(ms));
+    assert.equal(res.stateLabel, 'idle', 'focused chat must stay awake even with 10s drowsy threshold');
+  }
+  settingsCtrl.setChatFocused(false, 55000);
+  let customAt9s;
+  let customAt15s;
+  let customAt23s;
+  for (let ms = 55100; ms <= 78000; ms += 100) {
+    const res = settingsCtrl.step(createDefaultParams(), stepCtx(ms));
+    if (ms === 64000) customAt9s = res;
+    if (ms === 70000) customAt15s = res;
+    if (ms === 78000) customAt23s = res;
+  }
+  assert.equal(customAt9s.stateLabel, 'idle');
+  assert.equal(customAt15s.stateLabel, 'drowsy');
+  assert.equal(customAt23s.stateLabel, 'sleeping');
+
+  // 5. Toggling chatFocused preserves active chatThinking and chatEmotion without disturbing eyeTightClose
+  const chatStateCtrl = new PetInteractionController(0, () => 0.5);
+  chatStateCtrl.setChatFocused(true, 1000);
+  chatStateCtrl.setChatThinking(true, 1000);
+  for (let i = 1; i <= 15; i++) {
+    const res = chatStateCtrl.step(createDefaultParams(), stepCtx(1000 + i * 40, 0.04));
+    assert.equal(res.motion.eyeTightClose, 0);
+  }
+  assert.equal(chatStateCtrl.isChatThinking(), true);
+  chatStateCtrl.setChatFocused(false, 1650);
+  assert.equal(chatStateCtrl.isChatThinking(), true, 'blur must not clear active chatThinking');
+  chatStateCtrl.setChatFocused(true, 1700);
+  assert.equal(chatStateCtrl.isChatThinking(), true, 'refocus must not clear active chatThinking');
+
+  chatStateCtrl.setChatThinking(false, 2000);
+  assert.equal(chatStateCtrl.triggerChatEmotion('happy', 0.9, 2000), true);
+  for (let i = 1; i <= 10; i++) {
+    const res = chatStateCtrl.step(createDefaultParams(), stepCtx(2000 + i * 40, 0.04));
+    assert.equal(res.motion.eyeTightClose, 0);
+  }
+  chatStateCtrl.setChatFocused(false, 2450);
+  assert.equal(chatStateCtrl.getActiveChatEmotion(), 'happy', 'blur must not clear active chatEmotion');
+  chatStateCtrl.setChatFocused(true, 2500);
+  assert.equal(chatStateCtrl.getActiveChatEmotion(), 'happy', 'refocus must not clear active chatEmotion');
+  const emotionStep = chatStateCtrl.step(createDefaultParams(), stepCtx(2540, 0.04));
+  assert.equal(emotionStep.stateLabel, 'emotion');
+  assert.equal(emotionStep.motion.eyeTightClose, 0);
+});

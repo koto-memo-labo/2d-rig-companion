@@ -335,6 +335,7 @@ let win = null;
 let chatWin = null;
 let settingsWin = null;
 let chatWinPendingFocus = false;
+let lastNotifiedChatFocused = false;
 let tray = null;
 let staticServer = null;
 let petSettingsStore = null;
@@ -834,6 +835,27 @@ function isChatWindowVisible() {
   return Boolean(chatWin && !chatWin.isDestroyed() && chatWin.isVisible());
 }
 
+function isChatWindowFocused() {
+  return Boolean(
+    chatWin &&
+      !chatWin.isDestroyed() &&
+      chatWin.isVisible() &&
+      typeof chatWin.isFocused === 'function' &&
+      chatWin.isFocused()
+  );
+}
+
+function notifyPetChatFocusChanged(focused, { force = false } = {}) {
+  const next = Boolean(focused);
+  if (!force && next === lastNotifiedChatFocused) return;
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+    lastNotifiedChatFocused = next;
+    return;
+  }
+  lastNotifiedChatFocused = next;
+  sendMainAction({ type: 'chat-focus-changed', focused: next });
+}
+
 function isFromPetWindow(event) {
   return Boolean(win && !win.isDestroyed() && event && event.sender === win.webContents);
 }
@@ -1260,15 +1282,25 @@ function createChatWindow() {
       hideChatWindow();
     }
   });
+  chatWin.on('focus', () => {
+    if (isChatWindowVisible()) {
+      notifyPetChatFocusChanged(true);
+    }
+  });
+  chatWin.on('blur', () => {
+    notifyPetChatFocusChanged(false);
+  });
   chatWin.on('show', () => {
     rebuildTrayMenu();
   });
   chatWin.on('hide', () => {
+    notifyPetChatFocusChanged(false);
     rebuildTrayMenu();
   });
   chatWin.on('closed', () => {
     chatWin = null;
     chatWinPendingFocus = false;
+    notifyPetChatFocusChanged(false);
     rebuildTrayMenu();
   });
 
@@ -1295,6 +1327,7 @@ function openChatWindow() {
   target.show();
   target.focus();
   applyAlwaysOnTop(target, MAC_CHAT_ALWAYS_ON_TOP_RELATIVE_LEVEL);
+  notifyPetChatFocusChanged(true);
 
   if (!target.webContents.isDestroyed()) {
     if (target.webContents.isLoading()) {
@@ -1313,6 +1346,7 @@ function hideChatWindow() {
   if (chatWin && !chatWin.isDestroyed() && chatWin.isVisible()) {
     chatWin.hide();
   }
+  notifyPetChatFocusChanged(false);
   rebuildTrayMenu();
 }
 
@@ -1330,6 +1364,7 @@ function destroyChatWindow() {
     chatWin.destroy();
   }
   chatWin = null;
+  notifyPetChatFocusChanged(false);
 }
 
 function focusAppIfMac() {
@@ -2435,6 +2470,11 @@ function createPetWindow() {
   });
   win.webContents.on('did-finish-load', () => {
     debugLog(`did-finish-load url=${win ? win.webContents.getURL() : ''}`);
+    if (isChatWindowFocused()) {
+      notifyPetChatFocusChanged(true, { force: true });
+    } else {
+      notifyPetChatFocusChanged(false);
+    }
   });
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     process.stderr.write(`[pet-main] did-fail-load ${errorCode} ${errorDescription} (${validatedURL})\n`);
@@ -2448,6 +2488,7 @@ function createPetWindow() {
   win.on('closed', () => {
     stopGestureLoop(false);
     stopCursorPolling();
+    lastNotifiedChatFocused = false;
     win = null;
   });
 

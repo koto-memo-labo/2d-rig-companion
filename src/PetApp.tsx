@@ -1026,6 +1026,8 @@ export function PetApp() {
       } else if (action.type === 'sleep-settings-changed') {
         hasLiveSleepSettingsRef.current = true;
         interactionsRef.current.setSleepSettings(action.sleep, performance.now());
+      } else if (action.type === 'chat-focus-changed') {
+        interactionsRef.current.setChatFocused(action.focused, performance.now());
       } else if (action.type === 'language-changed') {
         hasLiveLanguageRef.current = true;
         if (action.resolvedLanguage === 'ja' || action.resolvedLanguage === 'en') {

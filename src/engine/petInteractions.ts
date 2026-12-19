@@ -200,6 +200,9 @@ export class PetInteractionController {
   private chatThinkingBlend = 0;
   private chatThinkingTime = 0;
 
+  // Chat window focus state (suppresses sleep while user interacts with chat)
+  private chatFocused = false;
+
   // Chat reply emotion expression state
   private chatEmotion: Exclude<PetChatEmotion, 'neutral'> | null = null;
   private chatEmotionElapsed = 0;
@@ -279,6 +282,7 @@ export class PetInteractionController {
     this.chatThinking = false;
     this.chatThinkingBlend = 0;
     this.chatThinkingTime = 0;
+    this.chatFocused = false;
     this.clearChatEmotion();
     this.queuedSpawns = [];
   }
@@ -534,6 +538,34 @@ export class PetInteractionController {
 
   public isChatThinking(): boolean {
     return this.chatThinking || this.chatThinkingBlend > 0.15;
+  }
+
+  public isChatFocused(): boolean {
+    return this.chatFocused;
+  }
+
+  /**
+   * Track whether the chat overlay window is currently focused.
+   * While focused, idle sleep transitions are suppressed.
+   * Transitioning from unfocused to focused wakes a sleeping pet with a startled reaction
+   * without disturbing ongoing chat thinking or emotion states.
+   */
+  public setChatFocused(focused: boolean, nowMs?: number): void {
+    const prev = this.chatFocused;
+    const next = Boolean(focused);
+    this.chatFocused = next;
+    const hasNow = typeof nowMs === 'number' && Number.isFinite(nowMs);
+    const ts = hasNow ? Math.max(this.lastActivityMs, nowMs) : this.lastActivityMs;
+
+    if (!prev && next) {
+      if (this.sleepBlend > 0.28 && this.wakeElapsed < 0) {
+        this.recordActivity(ts, 'move');
+      } else if (hasNow) {
+        this.lastActivityMs = ts;
+      }
+    } else if (hasNow) {
+      this.lastActivityMs = ts;
+    }
   }
 
   public getActiveChatEmotion(): PetChatEmotion | null {
@@ -1063,7 +1095,7 @@ export class PetInteractionController {
     // ------------------------------------------------------------------
     // 5. Idle Drowsy -> Dozing ("うとうと居眠り") & Startled Wake-up
     // ------------------------------------------------------------------
-    if (!this.sleepEnabled || this.chatThinking || this.chatEmotion !== null) {
+    if (!this.sleepEnabled || this.chatThinking || this.chatEmotion !== null || this.chatFocused) {
       this.lastActivityMs = Math.max(this.lastActivityMs, nowMs);
     }
 
@@ -1075,6 +1107,7 @@ export class PetInteractionController {
       !ctx.audioActive &&
       !this.chatThinking &&
       this.chatEmotion === null &&
+      !this.chatFocused &&
       this.clickKind === null &&
       this.petBlend < 0.05;
 

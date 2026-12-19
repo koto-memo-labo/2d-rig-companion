@@ -1731,3 +1731,335 @@ test('bundlePackMasterImages copies existing assets-src/<packId>/master.png into
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('pet-main.cjs synchronizes chat-focus-changed across open paths, close/blur/hide/visibility transitions, deduplication, and did-finish-load', async () => {
+  const mainPath = path.join(PROJECT_ROOT, 'electron', 'pet-main.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-chat-focus-sync-test-'));
+
+  const ipcListeners = new Map();
+  const createdWindows = [];
+  const registeredShortcuts = new Map();
+  const petMainActions = [];
+  let lastTray = null;
+
+  class MockWebContents extends EventEmitter {
+    constructor(kind) {
+      super();
+      this._kind = kind;
+      this._destroyed = false;
+      this._url = 'http://127.0.0.1:5173/';
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isLoading() {
+      return false;
+    }
+    setWindowOpenHandler() {}
+    getURL() {
+      return this._url;
+    }
+    send(channel, payload) {
+      if (channel === 'pet:main-action') {
+        petMainActions.push(payload);
+      }
+    }
+  }
+
+  class MockBrowserWindow extends EventEmitter {
+    constructor(opts = {}) {
+      super();
+      this._opts = opts;
+      this._destroyed = false;
+      this._visible = Boolean(opts.show);
+      this._focused = false;
+      this._bounds = {
+        x: opts.x || 0,
+        y: opts.y || 0,
+        width: opts.width || 340,
+        height: opts.height || 460,
+      };
+      const preloadPath = opts.webPreferences?.preload || '';
+      this._kind = preloadPath.includes('chat')
+        ? 'chat'
+        : preloadPath.includes('settings')
+          ? 'settings'
+          : 'pet';
+      this.webContents = new MockWebContents(this._kind);
+      createdWindows.push(this);
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isVisible() {
+      return this._visible;
+    }
+    isFocused() {
+      return this._focused;
+    }
+    isMinimized() {
+      return false;
+    }
+    isResizable() {
+      return Boolean(this._opts.resizable);
+    }
+    setResizable() {}
+    setTitle() {}
+    setBounds(b) {
+      this._bounds = { ...b };
+    }
+    getBounds() {
+      return { ...this._bounds };
+    }
+    setShape() {}
+    setVisibleOnAllWorkspaces() {}
+    setAlwaysOnTop() {}
+    setIgnoreMouseEvents() {}
+    show() {
+      this._visible = true;
+      this.emit('show');
+    }
+    showInactive() {
+      this._visible = true;
+      this.emit('show');
+    }
+    hide() {
+      const wasFocused = this._focused;
+      this._visible = false;
+      this._focused = false;
+      if (wasFocused) {
+        this.emit('blur');
+      }
+      this.emit('hide');
+    }
+    focus() {
+      this._focused = true;
+      this.emit('focus');
+    }
+    restore() {}
+    destroy() {
+      this._destroyed = true;
+      this._visible = false;
+      this._focused = false;
+      this.webContents._destroyed = true;
+      this.emit('closed');
+    }
+    loadURL(url) {
+      this.webContents._url = url;
+      return Promise.resolve();
+    }
+  }
+  MockBrowserWindow.getFocusedWindow = () => createdWindows.find((w) => w._focused) || null;
+
+  const mockApp = new EventEmitter();
+  mockApp.name = '2D Rig Companion';
+  mockApp.dock = { hide() {} };
+  mockApp.getLocale = () => 'ja-JP';
+  mockApp.requestSingleInstanceLock = () => true;
+  mockApp.getPath = () => tmpDir;
+  mockApp.whenReady = () => Promise.resolve();
+  mockApp.focus = () => {};
+  mockApp.quit = () => {};
+  mockApp.exit = () => {};
+
+  const mockElectron = {
+    app: mockApp,
+    BrowserWindow: MockBrowserWindow,
+    Menu: {
+      setApplicationMenu() {},
+      buildFromTemplate: (template) => ({ template, popup() {} }),
+    },
+    Tray: class extends EventEmitter {
+      constructor() {
+        super();
+        lastTray = this;
+      }
+      setToolTip() {}
+      setContextMenu(menu) {
+        this.lastMenu = menu;
+      }
+      destroy() {}
+    },
+    dialog: { showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }) },
+    globalShortcut: {
+      register(accelerator, handler) {
+        registeredShortcuts.set(accelerator, handler);
+        return true;
+      },
+      unregisterAll() {
+        registeredShortcuts.clear();
+      },
+    },
+    ipcMain: {
+      handle() {},
+      on(channel, fn) {
+        ipcListeners.set(channel, fn);
+      },
+    },
+    nativeImage: {
+      createFromPath: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }],
+      getDisplayMatching: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getDisplayNearestPoint: () => ({ bounds: { x: 0, y: 0, width: 1440, height: 900 } }),
+      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+    },
+    session: {
+      defaultSession: {
+        setPermissionCheckHandler() {},
+        setPermissionRequestHandler() {},
+      },
+    },
+  };
+
+  const fakeAgyClient = {
+    workspaceDir: path.join(tmpDir, 'ws'),
+    resolveBinaryPath: () => '/mock/agy',
+    getCachedModels: () => ({ status: 'ready', models: [], error: null, errorCode: null, errorMeta: null }),
+    listModels: () => Promise.resolve([]),
+    isBusy: () => false,
+    getConversationId: () => null,
+    resetConversation() {},
+    cancelCurrent: () => false,
+    dispose() {},
+  };
+
+  const originalLoad = Module._load;
+  const originalArgv = process.argv.slice();
+  const prevSigterm = process.listeners('SIGTERM');
+  const prevSigint = process.listeners('SIGINT');
+
+  const mockDistDir = path.join(tmpDir, 'mock-dist');
+  fs.mkdirSync(mockDistDir, { recursive: true });
+  fs.writeFileSync(path.join(mockDistDir, 'index.html'), '<!doctype html>', 'utf8');
+
+  delete require.cache[mainPath];
+  process.argv = [
+    process.argv[0],
+    mainPath,
+    '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+    `--dist=${mockDistDir}`,
+  ];
+
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'electron') return mockElectron;
+    if (request === 'koffi') throw new Error('koffi disabled in test');
+    if (request === './petAgyClient.cjs' && parent?.filename === mainPath) {
+      return { createPetAgyClient: () => fakeAgyClient };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  const drainFocusActions = () => {
+    const actions = petMainActions.filter((a) => a.type === 'chat-focus-changed');
+    petMainActions.length = 0;
+    return actions;
+  };
+
+  try {
+    require(mainPath);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const petWin = createdWindows.find((w) => w._kind === 'pet');
+    const chatWin = createdWindows.find((w) => w._kind === 'chat');
+    assert.ok(petWin && chatWin, 'Expected pet and chat windows');
+    const petEvent = { sender: petWin.webContents };
+    const chatEvent = { sender: chatWin.webContents };
+
+    // Boot state: no spurious chat-focus-changed notifications on initial load
+    petWin.emit('ready-to-show');
+    petWin.webContents.emit('did-finish-load');
+    assert.deepEqual(drainFocusActions(), []);
+
+    // Path 1: Double-click (pet:open-chat) -> single focused:true (deduped across focus event + explicit notify)
+    ipcListeners.get('pet:open-chat')(petEvent);
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+
+    // Redundant focus while already focused is deduplicated
+    chatWin.emit('focus');
+    assert.deepEqual(drainFocusActions(), []);
+
+    // Closing via pet-chat:close (Esc / ×) -> single focused:false (deduped across blur + hide + explicit notify)
+    ipcListeners.get('pet-chat:close')(chatEvent);
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+
+    // Redundant close/blur/hide while already unfocused is deduplicated
+    ipcListeners.get('pet-chat:close')(chatEvent);
+    chatWin.emit('blur');
+    chatWin.emit('hide');
+    assert.deepEqual(drainFocusActions(), []);
+
+    // Path 2: Global shortcut (CommandOrControl+Shift+Space) open -> focused:true, toggle again -> focused:false
+    const toggleShortcut = registeredShortcuts.get('CommandOrControl+Shift+Space');
+    assert.equal(typeof toggleShortcut, 'function', 'Expected global chat toggle shortcut');
+    toggleShortcut();
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+    toggleShortcut();
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+
+    // Path 3: Tray / context menu "話しかける" -> focused:true, "会話を閉じる" -> focused:false
+    const findTalkMenuItem = () =>
+      lastTray?.lastMenu?.template?.find(
+        (item) => item.label === '話しかける' || item.label === '会話を閉じる'
+      );
+    const openMenuItem = findTalkMenuItem();
+    assert.equal(openMenuItem?.label, '話しかける');
+    openMenuItem.click();
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+
+    // blur -> focus while chat window stays visible emits false -> true
+    chatWin._focused = false;
+    chatWin.emit('blur');
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+    chatWin._focused = true;
+    chatWin.emit('focus');
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+
+    // Pet did-finish-load re-synchronizes focused:true when chat window is visible & focused
+    petWin.webContents.emit('did-finish-load');
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+
+    // Close via tray menu "会話を閉じる" -> focused:false
+    const closeMenuItem = findTalkMenuItem();
+    assert.equal(closeMenuItem?.label, '会話を閉じる');
+    closeMenuItem.click();
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+
+    // Hiding the pet window while chat is open hides chat and emits focused:false
+    ipcListeners.get('pet:open-chat')(petEvent);
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+    ipcListeners.get('pet:set-visible')(petEvent, false);
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+    assert.equal(chatWin.isVisible(), false);
+
+    // Direct hide event (without blur) still clears focus state
+    ipcListeners.get('pet:open-chat')(petEvent);
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: true }]);
+    chatWin._visible = false;
+    chatWin._focused = false;
+    chatWin.emit('hide');
+    assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+  } finally {
+    mockApp.emit('before-quit');
+    for (const fn of process.listeners('SIGTERM')) {
+      if (!prevSigterm.includes(fn)) process.removeListener('SIGTERM', fn);
+    }
+    for (const fn of process.listeners('SIGINT')) {
+      if (!prevSigint.includes(fn)) process.removeListener('SIGINT', fn);
+    }
+    Module._load = originalLoad;
+    process.argv = originalArgv;
+    delete require.cache[mainPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
