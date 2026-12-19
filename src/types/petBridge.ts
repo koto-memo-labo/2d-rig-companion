@@ -194,6 +194,7 @@ export interface PetChatElectronAPI {
   cancel: () => Promise<PetChatActionResult>;
   resetConversation: (characterId?: string) => Promise<PetChatActionResult>;
   close: () => void;
+  notifyTyping: () => void;
   onStateUpdated: (cb: (state: PetChatState) => void) => () => void;
   onFocusInput: (cb: () => void) => () => void;
 }

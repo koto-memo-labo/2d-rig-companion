@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('petChatAPI', {
   close() {
     ipcRenderer.send('pet-chat:close');
   },
+  notifyTyping() {
+    ipcRenderer.send('pet-chat:typing');
+  },
   onStateUpdated(cb) {
     return subscribe('pet-chat:state', cb);
   },

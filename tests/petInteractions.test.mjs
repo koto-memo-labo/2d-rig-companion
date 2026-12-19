@@ -2176,3 +2176,106 @@ test('chat focus suppresses sleep, startles sleeping pet awake, resets idle time
   assert.equal(emotionStep.stateLabel, 'emotion');
   assert.equal(emotionStep.motion.eyeTightClose, 0);
 });
+
+test('triggerInputNod respects 750ms reply-nod cooldown and coexists cleanly with chatEmotion and text lip-sync', () => {
+  const ctrl = new PetInteractionController(0, () => 0.5);
+
+  // 1. Reply nod enforces 750ms cooldown against subsequent typing nods
+  assert.equal(ctrl.triggerChatReplyNod(1000), true);
+  for (let i = 1; i <= 32; i++) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.02,
+      nowMs: 1000 + i * 20,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  // Reply nod (0.56s) has finished at 1640ms, but 750ms cooldown lasts until 1750ms
+  assert.equal(ctrl.isCurrentlyNodding(), false);
+  assert.equal(ctrl.triggerInputNod('key', 1700), false);
+  assert.equal(ctrl.triggerInputNod('key', 1749), false);
+
+  // Once 750ms has elapsed, key nod triggers normally
+  assert.equal(ctrl.triggerInputNod('key', 1750), true);
+  assert.equal(ctrl.isCurrentlyNodding(), true);
+  for (let i = 1; i <= 30; i++) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.02,
+      nowMs: 1750 + i * 20,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(ctrl.isCurrentlyNodding(), false);
+
+  // 2. Typing nod during active chatEmotion + text lip-sync (audioActive: true)
+  //    preserves chatEmotion, leaves mouth lip-sync undisturbed, and clamps ParamAngleY safely
+  for (const emotion of ['happy', 'troubled']) {
+    const emoCtrl = new PetInteractionController(0, () => 0.5);
+    assert.equal(emoCtrl.triggerChatReplyNod(5000), true);
+    assert.equal(emoCtrl.triggerChatEmotion(emotion, 0.9, 5000), true);
+
+    // Advance 800ms (past 750ms reply cooldown, well inside 3.6-4.4s chatEmotion hold)
+    for (let i = 1; i <= 20; i++) {
+      emoCtrl.step(createDefaultParams(), {
+        dt: 0.04,
+        nowMs: 5000 + i * 40,
+        externalFaceActive: false,
+        audioActive: true,
+        cursorFollowEnabled: true,
+      });
+    }
+    assert.equal(emoCtrl.getActiveChatEmotion(), emotion);
+    assert.equal(emoCtrl.isCurrentlyNodding(), false);
+
+    // Baseline ParamAngleY from emotion alone before typing nod
+    const baselineParams = createDefaultParams();
+    emoCtrl.step(baselineParams, {
+      dt: 0.02,
+      nowMs: 5820,
+      externalFaceActive: false,
+      audioActive: true,
+      cursorFollowEnabled: true,
+    });
+
+    assert.equal(emoCtrl.triggerInputNod('key', 5840), true);
+    let minAngleY = Infinity;
+    for (let i = 1; i <= 26; i++) {
+      const p = createDefaultParams();
+      // Simulated text lip-sync mouth parameters
+      p.ParamMouthOpenY = 0.65;
+      p.ParamMouthForm = 0.3;
+      p.ParamMouthFunnel = 0.2;
+      p.ParamMouthPucker = 0.1;
+      const res = emoCtrl.step(p, {
+        dt: 0.02,
+        nowMs: 5840 + i * 20,
+        externalFaceActive: false,
+        audioActive: true,
+        cursorFollowEnabled: true,
+      });
+      assert.equal(
+        emoCtrl.getActiveChatEmotion(),
+        emotion,
+        `triggerInputNod must not clear active ${emotion} chatEmotion`
+      );
+      assert.equal(res.stateLabel, 'emotion');
+      assert.ok(
+        p.ParamAngleY >= -30 && p.ParamAngleY <= 30,
+        `ParamAngleY must stay clamped within [-30, 30], got ${p.ParamAngleY}`
+      );
+      assert.equal(p.ParamMouthOpenY, 0.65, 'text lip-sync ParamMouthOpenY must remain undisturbed');
+      assert.equal(p.ParamMouthForm, 0.3, 'text lip-sync ParamMouthForm must remain undisturbed');
+      assert.equal(p.ParamMouthFunnel, 0.2, 'text lip-sync ParamMouthFunnel must remain undisturbed');
+      assert.equal(p.ParamMouthPucker, 0.1, 'text lip-sync ParamMouthPucker must remain undisturbed');
+      minAngleY = Math.min(minAngleY, p.ParamAngleY);
+    }
+
+    assert.ok(
+      minAngleY < baselineParams.ParamAngleY - 12,
+      `expected visible downward nod dip during ${emotion} (min=${minAngleY}, baseline=${baselineParams.ParamAngleY})`
+    );
+  }
+});

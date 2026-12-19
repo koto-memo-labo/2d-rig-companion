@@ -183,6 +183,7 @@ test('pet-chat-preload.cjs exposes minimal petChatAPI and routes optional charac
     'cancel',
     'close',
     'getState',
+    'notifyTyping',
     'onFocusInput',
     'onStateUpdated',
     'resetConversation',
@@ -197,6 +198,7 @@ test('pet-chat-preload.cjs exposes minimal petChatAPI and routes optional charac
   await api.resetConversation('avatar-b');
   await api.resetConversation('   ');
   api.close();
+  api.notifyTyping();
 
   assert.deepEqual(harness.invokes, [
     { channel: 'pet-chat:get-state', args: [] },
@@ -207,7 +209,10 @@ test('pet-chat-preload.cjs exposes minimal petChatAPI and routes optional charac
     { channel: 'pet-chat:reset', args: ['avatar-b'] },
     { channel: 'pet-chat:reset', args: [] },
   ]);
-  assert.deepEqual(harness.sends, [{ channel: 'pet-chat:close', args: [] }]);
+  assert.deepEqual(harness.sends, [
+    { channel: 'pet-chat:close', args: [] },
+    { channel: 'pet-chat:typing', args: [] },
+  ]);
 
   const states = [];
   let focused = 0;
@@ -2049,6 +2054,359 @@ test('pet-main.cjs synchronizes chat-focus-changed across open paths, close/blur
     chatWin._focused = false;
     chatWin.emit('hide');
     assert.deepEqual(drainFocusActions(), [{ type: 'chat-focus-changed', focused: false }]);
+  } finally {
+    mockApp.emit('before-quit');
+    for (const fn of process.listeners('SIGTERM')) {
+      if (!prevSigterm.includes(fn)) process.removeListener('SIGTERM', fn);
+    }
+    for (const fn of process.listeners('SIGINT')) {
+      if (!prevSigint.includes(fn)) process.removeListener('SIGINT', fn);
+    }
+    Module._load = originalLoad;
+    process.argv = originalArgv;
+    delete require.cache[mainPath];
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('pet-main.cjs routes pet-chat:typing to pet:global-input with sender, nodOnInput, busy, visibility, and gesture guards', async () => {
+  const mainPath = path.join(PROJECT_ROOT, 'electron', 'pet-main.cjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-chat-typing-nod-test-'));
+
+  const ipcHandlers = new Map();
+  const ipcListeners = new Map();
+  const createdWindows = [];
+  const globalInputEvents = [];
+  let lastTray = null;
+
+  class MockWebContents extends EventEmitter {
+    constructor(kind) {
+      super();
+      this._kind = kind;
+      this._destroyed = false;
+      this._url = 'http://127.0.0.1:5173/';
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isLoading() {
+      return false;
+    }
+    setWindowOpenHandler() {}
+    getURL() {
+      return this._url;
+    }
+    send(channel, payload) {
+      if (this._kind === 'pet' && channel === 'pet:global-input') {
+        globalInputEvents.push(payload);
+      }
+    }
+  }
+
+  class MockBrowserWindow extends EventEmitter {
+    constructor(opts = {}) {
+      super();
+      this._opts = opts;
+      this._destroyed = false;
+      this._visible = Boolean(opts.show);
+      this._focused = false;
+      this._bounds = {
+        x: opts.x || 0,
+        y: opts.y || 0,
+        width: opts.width || 340,
+        height: opts.height || 460,
+      };
+      const preloadPath = opts.webPreferences?.preload || '';
+      this._kind = preloadPath.includes('chat')
+        ? 'chat'
+        : preloadPath.includes('settings')
+          ? 'settings'
+          : 'pet';
+      this.webContents = new MockWebContents(this._kind);
+      createdWindows.push(this);
+    }
+    isDestroyed() {
+      return this._destroyed;
+    }
+    isVisible() {
+      return this._visible;
+    }
+    isFocused() {
+      return this._focused;
+    }
+    isMinimized() {
+      return false;
+    }
+    isResizable() {
+      return Boolean(this._opts.resizable);
+    }
+    setResizable() {}
+    setTitle() {}
+    setBounds(b) {
+      this._bounds = { ...b };
+    }
+    getBounds() {
+      return { ...this._bounds };
+    }
+    setShape() {}
+    setVisibleOnAllWorkspaces() {}
+    setAlwaysOnTop() {}
+    setIgnoreMouseEvents() {}
+    show() {
+      this._visible = true;
+      this.emit('show');
+    }
+    showInactive() {
+      this._visible = true;
+      this.emit('show');
+    }
+    hide() {
+      const wasFocused = this._focused;
+      this._visible = false;
+      this._focused = false;
+      if (wasFocused) {
+        this.emit('blur');
+      }
+      this.emit('hide');
+    }
+    focus() {
+      this._focused = true;
+      this.emit('focus');
+    }
+    restore() {}
+    destroy() {
+      this._destroyed = true;
+      this._visible = false;
+      this._focused = false;
+      this.webContents._destroyed = true;
+      this.emit('closed');
+    }
+    loadURL(url) {
+      this.webContents._url = url;
+      return Promise.resolve();
+    }
+  }
+  MockBrowserWindow.getFocusedWindow = () => createdWindows.find((w) => w._focused) || null;
+
+  const mockApp = new EventEmitter();
+  mockApp.name = '2D Rig Companion';
+  mockApp.dock = { hide() {} };
+  mockApp.getLocale = () => 'ja-JP';
+  mockApp.requestSingleInstanceLock = () => true;
+  mockApp.getPath = () => tmpDir;
+  mockApp.whenReady = () => Promise.resolve();
+  mockApp.focus = () => {};
+  mockApp.quit = () => {};
+  mockApp.exit = () => {};
+
+  const mockElectron = {
+    app: mockApp,
+    BrowserWindow: MockBrowserWindow,
+    Menu: {
+      setApplicationMenu() {},
+      buildFromTemplate: (template) => ({ template, popup() {} }),
+    },
+    Tray: class extends EventEmitter {
+      constructor() {
+        super();
+        lastTray = this;
+      }
+      setToolTip() {}
+      setContextMenu(menu) {
+        this.lastMenu = menu;
+      }
+      destroy() {}
+    },
+    dialog: { showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }) },
+    globalShortcut: {
+      register: () => true,
+      unregisterAll() {},
+    },
+    ipcMain: {
+      handle(channel, fn) {
+        ipcHandlers.set(channel, fn);
+      },
+      on(channel, fn) {
+        ipcListeners.set(channel, fn);
+      },
+    },
+    nativeImage: {
+      createFromPath: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
+      createEmpty: () => ({ isEmpty: () => true }),
+    },
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }],
+      getDisplayMatching: () => ({
+        bounds: { x: 0, y: 0, width: 1440, height: 900 },
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      }),
+      getDisplayNearestPoint: () => ({ bounds: { x: 0, y: 0, width: 1440, height: 900 } }),
+      getCursorScreenPoint: () => ({ x: 100, y: 100 }),
+    },
+    session: {
+      defaultSession: {
+        setPermissionCheckHandler() {},
+        setPermissionRequestHandler() {},
+      },
+    },
+  };
+
+  let pendingReplyResolve = null;
+  let clientBusy = false;
+  const fakeAgyClient = {
+    workspaceDir: path.join(tmpDir, 'ws'),
+    resolveBinaryPath: () => '/mock/agy',
+    getCachedModels: () => ({ status: 'ready', models: [], error: null, errorCode: null, errorMeta: null }),
+    listModels: () => Promise.resolve([]),
+    isBusy: () => clientBusy,
+    getConversationId: () => null,
+    resetConversation() {},
+    cancelCurrent: () => false,
+    sendMessage: () => {
+      clientBusy = true;
+      return new Promise((resolve) => {
+        pendingReplyResolve = (value) => {
+          clientBusy = false;
+          pendingReplyResolve = null;
+          resolve(value);
+        };
+      });
+    },
+    dispose() {},
+  };
+
+  const originalLoad = Module._load;
+  const originalArgv = process.argv.slice();
+  const prevSigterm = process.listeners('SIGTERM');
+  const prevSigint = process.listeners('SIGINT');
+
+  const mockDistDir = path.join(tmpDir, 'mock-dist');
+  fs.mkdirSync(mockDistDir, { recursive: true });
+  fs.writeFileSync(path.join(mockDistDir, 'index.html'), '<!doctype html>', 'utf8');
+
+  delete require.cache[mainPath];
+  process.argv = [
+    process.argv[0],
+    mainPath,
+    '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+    `--dist=${mockDistDir}`,
+  ];
+
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === 'electron') return mockElectron;
+    if (request === 'koffi') throw new Error('koffi disabled in test');
+    if (request === './petAgyClient.cjs' && parent?.filename === mainPath) {
+      return { createPetAgyClient: () => fakeAgyClient };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  const drainGlobalInputs = () => globalInputEvents.splice(0, globalInputEvents.length);
+
+  try {
+    require(mainPath);
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const petWin = createdWindows.find((w) => w._kind === 'pet');
+    const chatWin = createdWindows.find((w) => w._kind === 'chat');
+    assert.ok(petWin && chatWin, 'Expected pet and chat windows');
+
+    const petEvent = { sender: petWin.webContents };
+    const chatEvent = { sender: chatWin.webContents };
+    const typingListener = ipcListeners.get('pet-chat:typing');
+    assert.equal(typeof typingListener, 'function', 'Expected pet-chat:typing IPC listener');
+
+    // Sync a character so pet-chat:send can enter busy state later
+    ipcListeners.get('pet:sync-tray')(petEvent, {
+      characterId: 'avatar-a',
+      characters: [{ id: 'avatar-a', name: 'Avatar A' }],
+      webcamActive: false,
+      audioActive: false,
+    });
+
+    // Before pet window is visible, typing must not emit pet:global-input
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+
+    // Show pet window and open chat -> valid chatWin typing forwards pet:global-input { kind: 'key', ts }
+    petWin.emit('ready-to-show');
+    ipcListeners.get('pet:open-chat')(petEvent);
+    typingListener(chatEvent);
+    const firstBatch = drainGlobalInputs();
+    assert.equal(firstBatch.length, 1);
+    assert.equal(firstBatch[0].kind, 'key');
+    assert.equal(typeof firstBatch[0].ts, 'number');
+    assert.ok(Number.isFinite(firstBatch[0].ts));
+
+    // Unauthorized senders (petWin, settingsWin, arbitrary sender) are ignored
+    const settingsItem = lastTray?.lastMenu?.template?.find((item) => item.label === '設定...');
+    assert.ok(settingsItem, 'Expected settings tray menu item');
+    settingsItem.click();
+    const settingsWin = createdWindows.find((w) => w._kind === 'settings');
+    assert.ok(settingsWin, 'Expected settings window to be created');
+
+    typingListener(petEvent);
+    typingListener({ sender: settingsWin.webContents });
+    typingListener({ sender: {} });
+    typingListener(null);
+    assert.deepEqual(drainGlobalInputs(), []);
+
+    // Tray menu "入力に連動して頷く" OFF suppresses typing nods, ON restores them
+    const findNodMenuItem = () =>
+      lastTray?.lastMenu?.template?.find((item) => item.label === '入力に連動して頷く');
+    const nodItemOff = findNodMenuItem();
+    assert.equal(nodItemOff?.checked, true);
+    nodItemOff.click();
+    assert.equal(findNodMenuItem()?.checked, false);
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+
+    findNodMenuItem().click();
+    assert.equal(findNodMenuItem()?.checked, true);
+    typingListener(chatEvent);
+    assert.equal(drainGlobalInputs().length, 1);
+
+    // While chatBusy === true (in-flight pet-chat:send), typing is suppressed; recovers after reply
+    const sendPromise = ipcHandlers.get('pet-chat:send')(chatEvent, 'こんにちは');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(typeof pendingReplyResolve, 'function', 'Expected in-flight chat request');
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+
+    pendingReplyResolve({ reply: 'やっほー', emotion: 'happy', intensity: 0.8 });
+    const sendRes = await sendPromise;
+    assert.equal(sendRes.ok, true);
+    typingListener(chatEvent);
+    assert.equal(drainGlobalInputs().length, 1);
+
+    // Hidden pet window suppresses typing nods, showing restores them
+    ipcListeners.get('pet:set-visible')(petEvent, false);
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+    ipcListeners.get('pet:set-visible')(petEvent, true);
+    typingListener(chatEvent);
+    assert.equal(drainGlobalInputs().length, 1);
+
+    // Drag gesture suppresses typing nods, drag-end restores them
+    ipcListeners.get('pet:drag-start')(petEvent);
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+    ipcListeners.get('pet:drag-end')(petEvent);
+    typingListener(chatEvent);
+    assert.equal(drainGlobalInputs().length, 1);
+
+    // Resize gesture suppresses typing nods, resize-end restores them
+    ipcListeners.get('pet:resize-start')(petEvent);
+    typingListener(chatEvent);
+    assert.deepEqual(drainGlobalInputs(), []);
+    ipcListeners.get('pet:resize-end')(petEvent);
+    typingListener(chatEvent);
+    assert.equal(drainGlobalInputs().length, 1);
   } finally {
     mockApp.emit('before-quit');
     for (const fn of process.listeners('SIGTERM')) {

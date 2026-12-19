@@ -15,6 +15,8 @@ import {
 import type { PetChatEmotion, PetChatMessage, PetChatState } from './types/petBridge';
 
 const initialPack = findCharacterPack(DEFAULT_CHARACTER_ID);
+const TYPING_NOTIFY_THROTTLE_MS = 180;
+const ESCAPE_TYPING_GUARD_MS = 50;
 
 const EMOTION_BADGE_STYLES: Record<
   PetChatEmotion,
@@ -113,6 +115,8 @@ export function PetChatApp() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const compositionEndedAtRef = useRef(0);
+  const lastTypingNotifyAtRef = useRef(-Infinity);
+  const lastEscapeAtRef = useRef(-Infinity);
   const sendingRef = useRef(false);
   const prevBusyRef = useRef(false);
 
@@ -237,9 +241,22 @@ export function PetChatApp() {
     window.petChatAPI?.close();
   }, []);
 
+  const notifyTyping = useCallback(() => {
+    if (!hasCharacter || chatState.isBusy) return;
+    const now = performance.now();
+    if (now - lastEscapeAtRef.current < ESCAPE_TYPING_GUARD_MS) return;
+    if (now - lastTypingNotifyAtRef.current < TYPING_NOTIFY_THROTTLE_MS) return;
+    lastTypingNotifyAtRef.current = now;
+    window.petChatAPI?.notifyTyping?.();
+  }, [chatState.isBusy, hasCharacter]);
+
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const native = e.nativeEvent;
     const composing = native.isComposing || isComposingRef.current || e.keyCode === 229;
+
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      lastEscapeAtRef.current = performance.now();
+    }
 
     if (e.key === 'Escape') {
       if (composing) return;
@@ -496,9 +513,17 @@ export function PetChatApp() {
             type="text"
             value={draft}
             disabled={!hasCharacter || chatState.isBusy}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              notifyTyping();
+            }}
             onCompositionStart={() => {
               isComposingRef.current = true;
+            }}
+            onCompositionUpdate={(e) => {
+              if (e.data) {
+                notifyTyping();
+              }
             }}
             onCompositionEnd={() => {
               isComposingRef.current = false;

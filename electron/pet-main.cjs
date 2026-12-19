@@ -2066,6 +2066,15 @@ function setupIpc() {
     hideChatWindow();
   });
 
+  ipcMain.on('pet-chat:typing', (event) => {
+    if (!isFromChatWindow(event)) return;
+    if (!trayState.nodOnInput) return;
+    if (dragState || resizeState || chatBusy) return;
+    if (!win || win.isDestroyed() || !win.isVisible() || win.webContents.isDestroyed()) return;
+    debugLog('chat-input send kind=key');
+    win.webContents.send('pet:global-input', { kind: 'key', ts: Date.now() });
+  });
+
   ipcMain.handle('pet-settings:get-state', (event) => {
     if (!isFromSettingsWindow(event)) return null;
     return getSettingsStateSnapshot();
