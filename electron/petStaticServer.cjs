@@ -21,6 +21,8 @@ const MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
   '.wasm': 'application/wasm',
   '.task': 'application/octet-stream',
+  '.gguf': 'application/octet-stream',
+  '.tsv': 'text/tab-separated-values; charset=utf-8',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',

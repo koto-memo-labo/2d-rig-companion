@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RotateCcw, SendHorizontal, Square, X } from 'lucide-react';
+import { RotateCcw, SendHorizontal, Square, VolumeX, X } from 'lucide-react';
 import {
   DEFAULT_CHARACTER_ID,
   HAS_CHARACTER_PACKS,
@@ -61,6 +61,7 @@ function createInitialChatState(lang: PetResolvedLanguage): PetChatState {
     resolvedLanguage: lang,
     messages: [],
     isBusy: false,
+    isTtsSpeaking: false,
     busyCharacterId: null,
     busyCharacterName: null,
     selectedModel: null,
@@ -350,6 +351,21 @@ export function PetChatApp() {
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {chatState.isTtsSpeaking && !chatState.isBusy && (
+              <button
+                type="button"
+                onClick={handleCancel}
+                title={t.chatStopTtsTitle}
+                aria-label={t.chatStopTtsAria}
+                className="w-6 h-6 rounded-lg flex items-center justify-center text-sky-200 hover:text-white hover:bg-rose-500/35 transition-colors cursor-pointer animate-pulse"
+                style={{
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  border: '1px solid rgba(125, 211, 252, 0.35)',
+                }}
+              >
+                <VolumeX className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={handleReset}

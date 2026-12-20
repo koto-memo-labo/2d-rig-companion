@@ -203,6 +203,9 @@ export class PetInteractionController {
   // Chat window focus state (suppresses sleep while user interacts with chat)
   private chatFocused = false;
 
+  // Local TTS playback state (suppresses sleep while speaking)
+  private ttsSpeaking = false;
+
   // Chat reply emotion expression state
   private chatEmotion: Exclude<PetChatEmotion, 'neutral'> | null = null;
   private chatEmotionElapsed = 0;
@@ -283,6 +286,7 @@ export class PetInteractionController {
     this.chatThinkingBlend = 0;
     this.chatThinkingTime = 0;
     this.chatFocused = false;
+    this.ttsSpeaking = false;
     this.clearChatEmotion();
     this.queuedSpawns = [];
   }
@@ -542,6 +546,27 @@ export class PetInteractionController {
 
   public isChatFocused(): boolean {
     return this.chatFocused;
+  }
+
+  public isTtsSpeaking(): boolean {
+    return this.ttsSpeaking;
+  }
+
+  /**
+   * Track whether local TTS is actively synthesizing or speaking.
+   * Suppresses idle sleep transitions during playback and refreshes the idle timer when playback ends.
+   */
+  public setTtsSpeaking(speaking: boolean, nowMs?: number): void {
+    const prev = this.ttsSpeaking;
+    const next = Boolean(speaking);
+    this.ttsSpeaking = next;
+    const hasNow = typeof nowMs === 'number' && Number.isFinite(nowMs);
+    const ts = hasNow ? Math.max(this.lastActivityMs, nowMs) : this.lastActivityMs;
+    if (next) {
+      this.recordActivity(ts, 'move');
+    } else if (prev && hasNow) {
+      this.recordActivity(ts, 'move');
+    }
   }
 
   /**
@@ -1095,7 +1120,13 @@ export class PetInteractionController {
     // ------------------------------------------------------------------
     // 5. Idle Drowsy -> Dozing ("うとうと居眠り") & Startled Wake-up
     // ------------------------------------------------------------------
-    if (!this.sleepEnabled || this.chatThinking || this.chatEmotion !== null || this.chatFocused) {
+    if (
+      !this.sleepEnabled ||
+      this.chatThinking ||
+      this.chatEmotion !== null ||
+      this.chatFocused ||
+      this.ttsSpeaking
+    ) {
       this.lastActivityMs = Math.max(this.lastActivityMs, nowMs);
     }
 
@@ -1108,6 +1139,7 @@ export class PetInteractionController {
       !this.chatThinking &&
       this.chatEmotion === null &&
       !this.chatFocused &&
+      !this.ttsSpeaking &&
       this.clickKind === null &&
       this.petBlend < 0.05;
 

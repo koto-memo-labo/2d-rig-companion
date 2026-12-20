@@ -58,6 +58,7 @@ const COPY = {
       dist: 'Production Build',
       'character-packs': 'Character Packs',
       mediapipe: 'MediaPipe Assets',
+      'tts-models': 'TTS Models (chibi-tts)',
       'qa-browser': 'QA Browser (Chrome)',
       'agy-cli': 'Antigravity CLI',
       'macos-build-tools': 'macOS Build Tools',
@@ -99,6 +100,7 @@ const COPY = {
       dist: 'ビルド成果物 (dist/)',
       'character-packs': 'キャラクターパック',
       mediapipe: 'MediaPipe 資産',
+      'tts-models': 'TTS モデル資産',
       'qa-browser': 'QA ブラウザ (Chrome)',
       'agy-cli': 'Antigravity CLI (agy)',
       'macos-build-tools': 'macOS ビルドツール',
@@ -967,6 +969,46 @@ export async function runDoctor(options = {}) {
             ? '`git status` を確認し、`public/mediapipe/` を復元または再取得してください'
             : 'Check `git status` and restore `public/mediapipe/` from the repository',
         details: { hasModel: hasMpModel, wasmCount: wasmFiles.length, missing: missingMp },
+      }
+    );
+  }
+
+  // 7.5. Bundled chibi-tts offline Japanese TTS models & dictionary
+  const ttsRequiredFiles = [
+    path.join('public', 'tts', 'chibi-tts', 'chibi-runtime', 'chibi-tts-int4.gguf'),
+    path.join('public', 'tts', 'chibi-yomi', 'chibi-runtime', 'chibi-yomi-int4.gguf'),
+    path.join('public', 'tts', 'chibi-yomi', 'words.tsv'),
+  ];
+  const missingTts = ttsRequiredFiles.filter(
+    (rel) => !isRegularFileSafe(path.join(repoRoot, rel), existsSync, statSync)
+  );
+  if (missingTts.length === 0) {
+    pushCheck(
+      'tts-models',
+      'OK',
+      lang === 'ja'
+        ? `同梱オフライン TTS モデル＆辞書 検出済み (public/tts/, ${ttsRequiredFiles.length} 件)`
+        : `Bundled offline TTS models & dictionary present (public/tts/, ${ttsRequiredFiles.length} files)`,
+      {
+        details: { presentCount: ttsRequiredFiles.length, missing: [] },
+      }
+    );
+  } else {
+    pushCheck(
+      'tts-models',
+      'WARN',
+      lang === 'ja'
+        ? `ローカル日本語読み上げ用モデルが不足しています: ${missingTts.join(', ')}`
+        : `Missing bundled local TTS model assets: ${missingTts.join(', ')}`,
+      {
+        fix:
+          lang === 'ja'
+            ? '`git status` を確認し、`public/tts/` のモデル・辞書ファイルを復元または再配置してください'
+            : 'Check `git status` and restore or download `public/tts/` model and dictionary files',
+        details: {
+          presentCount: ttsRequiredFiles.length - missingTts.length,
+          missing: missingTts,
+        },
       }
     );
   }

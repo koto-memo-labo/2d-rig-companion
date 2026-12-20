@@ -24,10 +24,13 @@ import type {
   PetMainAction,
   PetPartStateMap,
   PetSyncState,
+  PetTtsVoice,
 } from './types/petBridge';
 import { Live2DPhysicsEngine } from './engine/physics';
 import { Live2DWebGLRenderer } from './engine/webglRenderer';
 import { AudioLipSyncAnalyzer, WebcamFaceTracker } from './engine/faceTracker';
+import { PetTtsPlayer } from './engine/petTtsPlayer';
+import type { MouthShape } from './engine/speech';
 import {
   buildVisemeTimeline,
   findSegmentAt,
@@ -282,6 +285,18 @@ export function PetApp() {
   const particlesRef = useRef<PetParticleSystem>(new PetParticleSystem());
   const trackerRef = useRef<WebcamFaceTracker>(new WebcamFaceTracker());
   const audioRef = useRef<AudioLipSyncAnalyzer>(new AudioLipSyncAnalyzer());
+  const ttsPlayerRef = useRef<PetTtsPlayer | null>(null);
+  if (!ttsPlayerRef.current) {
+    ttsPlayerRef.current = new PetTtsPlayer({
+      onSpeakingChange: (speaking) => {
+        interactionsRef.current.setTtsSpeaking(speaking, performance.now());
+        window.petAPI?.syncTtsSpeaking?.(speaking);
+      },
+      onPlaybackEnded: () => {
+        interactionsRef.current.recordActivity(performance.now(), 'move');
+      },
+    });
+  }
   const socketRef = useRef<PetBridgeSocket | null>(null);
 
   const manualParamsRef = useRef<ParamValues>(createDefaultParams());
@@ -309,7 +324,10 @@ export function PetApp() {
   ctrlUnlockReadyRef.current = ctrlUnlockReady;
   const nodOnInputRef = useRef(true);
   const hasLiveSleepSettingsRef = useRef(false);
+  const hasLiveTtsSettingsRef = useRef(false);
   const hasLiveLanguageRef = useRef(false);
+  const personaVoicesRef = useRef<Record<string, PetTtsVoice>>({});
+  const ttsMouthScratchRef = useRef<MouthShape>({ open: 0, form: 0.25, funnel: 0, pucker: 0 });
 
   const isDraggingRef = useRef(false);
   const isResizingRef = useRef(false);
@@ -457,6 +475,7 @@ export function PetApp() {
   }, []);
 
   const handleSelectCharacterLocal = useCallback((nextId: string) => {
+    ttsPlayerRef.current?.stop();
     setCharacterId(nextId);
     socketRef.current?.send({ type: 'pet:character-changed', characterId: nextId });
   }, []);
@@ -536,6 +555,7 @@ export function PetApp() {
     return () => {
       clearPendingSingleClick();
       stopChatLipSync();
+      ttsPlayerRef.current?.dispose();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -560,6 +580,7 @@ export function PetApp() {
   useEffect(() => {
     if (!activeRigUrl) {
       stopChatLipSync();
+      ttsPlayerRef.current?.stop();
       interactionsRef.current.clearChatEmotion();
       setLoading(false);
       return;
@@ -569,6 +590,7 @@ export function PetApp() {
     async function loadRig() {
       setLoading(true);
       stopChatLipSync();
+      ttsPlayerRef.current?.stop();
       interactionsRef.current.clearChatEmotion();
       try {
         const pack = findCharacterPack(characterId) ?? findCharacterPack(DEFAULT_CHARACTER_ID);
@@ -894,6 +916,15 @@ export function PetApp() {
         if (!hasLiveSleepSettingsRef.current && runtimeSettings?.sleep) {
           interactionsRef.current.setSleepSettings(runtimeSettings.sleep, performance.now());
         }
+        if (!hasLiveTtsSettingsRef.current && runtimeSettings?.tts) {
+          ttsPlayerRef.current?.updateConfig(runtimeSettings.tts);
+        }
+        if (runtimeSettings?.personaVoices && typeof runtimeSettings.personaVoices === 'object') {
+          personaVoicesRef.current = {
+            ...runtimeSettings.personaVoices,
+            ...personaVoicesRef.current,
+          };
+        }
         if (
           !hasLiveLanguageRef.current &&
           (runtimeSettings?.resolvedLanguage === 'ja' || runtimeSettings?.resolvedLanguage === 'en')
@@ -968,6 +999,7 @@ export function PetApp() {
       const nowMs = performance.now();
       if (evt.phase === 'thinking') {
         stopChatLipSync();
+        ttsPlayerRef.current?.stop();
         interactionsRef.current.clearChatEmotion();
         interactionsRef.current.setChatThinking(true, nowMs);
       } else if (evt.phase === 'speaking') {
@@ -975,13 +1007,30 @@ export function PetApp() {
         if (evt.characterId && evt.characterId !== characterIdRef.current) {
           return;
         }
+        stopChatLipSync();
+        ttsPlayerRef.current?.stop();
         interactionsRef.current.triggerChatReplyNod(nowMs);
         if (evt.emotion) {
           interactionsRef.current.triggerChatEmotion(evt.emotion, evt.intensity ?? null, nowMs);
         }
-        startChatLipSync(typeof evt.text === 'string' ? evt.text : '');
+        const replyText = typeof evt.text === 'string' ? evt.text : '';
+        const targetCharId = evt.characterId || characterIdRef.current;
+        const voice = evt.voice ?? personaVoicesRef.current[targetCharId] ?? 'mio';
+        const acceptedByTts = Boolean(
+          ttsPlayerRef.current?.speak(replyText, {
+            voice,
+            language: petLangRef.current,
+            onFallback: () => {
+              startChatLipSync(replyText);
+            },
+          })
+        );
+        if (!acceptedByTts) {
+          startChatLipSync(replyText);
+        }
       } else {
         stopChatLipSync();
+        ttsPlayerRef.current?.stop();
         interactionsRef.current.setChatThinking(false, nowMs);
         interactionsRef.current.clearChatEmotion();
       }
@@ -1026,6 +1075,25 @@ export function PetApp() {
       } else if (action.type === 'sleep-settings-changed') {
         hasLiveSleepSettingsRef.current = true;
         interactionsRef.current.setSleepSettings(action.sleep, performance.now());
+      } else if (action.type === 'tts-settings-changed') {
+        hasLiveTtsSettingsRef.current = true;
+        ttsPlayerRef.current?.updateConfig(action.tts);
+      } else if (action.type === 'tts-voice-changed') {
+        personaVoicesRef.current = {
+          ...personaVoicesRef.current,
+          [action.characterId]: action.voice,
+        };
+      } else if (action.type === 'tts-preview') {
+        stopChatLipSync();
+        ttsPlayerRef.current?.speak(action.text, {
+          voice: action.voice,
+          speed: action.speed,
+          volume: action.volume,
+          isPreview: true,
+        });
+      } else if (action.type === 'tts-stop') {
+        stopChatLipSync();
+        ttsPlayerRef.current?.stop();
       } else if (action.type === 'chat-focus-changed') {
         interactionsRef.current.setChatFocused(action.focused, performance.now());
       } else if (action.type === 'language-changed') {
@@ -1042,6 +1110,8 @@ export function PetApp() {
       } else if (action.type === 'visibility-changed') {
         if (!action.visible) {
           cancelActiveGestures();
+          stopChatLipSync();
+          ttsPlayerRef.current?.stop();
           setHovered(false);
           setCtrlUnlockReady(false);
         }
@@ -1049,6 +1119,7 @@ export function PetApp() {
       } else if (action.type === 'before-quit') {
         cancelActiveGestures();
         stopChatLipSync();
+        ttsPlayerRef.current?.dispose();
         stopPetWebcam();
         stopPetAudio();
       }
@@ -1183,13 +1254,25 @@ export function PetApp() {
         }
       }
 
-      // 3. Pet-side microphone audio lip-sync (prioritized over chat text lip-sync)
+      // 3. Lip-sync priority: Mic lip-sync > Local TTS lip-sync > Silent chat text lip-sync
+      //    (Step 4 remoteFrame overrides all of these with highest priority)
       let chatLipSyncActive = false;
+      let ttsLipSyncActive = false;
+      const ttsPlayer = ttsPlayerRef.current;
+      const ttsMouth = ttsMouthScratchRef.current;
+      const ttsSampled = ttsPlayer ? ttsPlayer.sampleMouth(ttsMouth, dt) : false;
+
       if (audioActiveRef.current) {
         const lip = audioRef.current.getMouthOpen();
         if (lip > 0.03) {
           working.ParamMouthOpenY = Math.max(working.ParamMouthOpenY, lip);
         }
+      } else if (ttsSampled) {
+        ttsLipSyncActive = true;
+        working.ParamMouthOpenY = Math.max(working.ParamMouthOpenY, ttsMouth.open);
+        working.ParamMouthForm = ttsMouth.form;
+        working.ParamMouthFunnel = Math.max(working.ParamMouthFunnel, ttsMouth.funnel);
+        working.ParamMouthPucker = Math.max(working.ParamMouthPucker, ttsMouth.pucker);
       } else if (chatLipSyncRef.current) {
         const lip = chatLipSyncRef.current;
         const elapsedMs = now - lip.startMs;
@@ -1247,6 +1330,8 @@ export function PetApp() {
       const externalFaceActive = faceApplied || Boolean(remoteActive && remote && !remote.mouthOnly);
       const audioMouthActive =
         audioActiveRef.current ||
+        ttsLipSyncActive ||
+        Boolean(ttsPlayer?.isSpeaking()) ||
         chatLipSyncActive ||
         Boolean(remoteActive && remote && remote.mouthOnly);
       const interaction = interactionsRef.current.step(working, {

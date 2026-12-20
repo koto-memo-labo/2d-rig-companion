@@ -23,7 +23,7 @@ This project (**2D Rig Companion**) is distributed as source code under the **GN
    - Added deterministic original default app and tray icon generation (`scripts/generate-default-icons.mjs`) and `PET_APP_ICON` icon override support for macOS builds.
 3. **Standalone macOS Desktop Companion & AI Chat Extensions**:
    - Added standalone macOS Electron app packaging (`scripts/build-mac-pet-app.mjs`) with localized `InfoPlist.strings` (English / Japanese), non-ASAR `koffi` bundling, and ad-hoc code signing.
-   - Added Antigravity CLI (`agy`) chat overlay (`PetChatApp.tsx`, `electron/petAgyClient.cjs`) with 6-emotion structured responses, viseme text lip-sync, 5 character-neutral persona presets (`electron/petPersonas.cjs`), and bilingual (Japanese / English) Settings & menu UI (`schemaVersion: 4`).
+   - Added Antigravity CLI (`agy`) chat overlay (`PetChatApp.tsx`, `electron/petAgyClient.cjs`) with 6-emotion structured responses, viseme text lip-sync, local offline Japanese TTS via `chibi-runtime` (`chibi-tts` / `chibi-yomi`), 5 character-neutral persona presets (`electron/petPersonas.cjs`), and bilingual (Japanese / English) Settings & menu UI (`schemaVersion: 5`).
    - Added desktop companion interactions (click reactions, head-pat, drag-lift struggle, idle sleep/wake, privacy-safe CoreGraphics global input nod, and pixel-accurate click-through lock).
 
 ---
@@ -38,6 +38,14 @@ This project (**2D Rig Companion**) is distributed as source code under the **GN
 - **License**: Apache License 2.0 (see [public/mediapipe/LICENSE](./public/mediapipe/LICENSE))
 - **Status**: Redistributed **unmodified** for offline local face tracking.
 
+### chibi-runtime / chibi-tts / chibi-yomi (Offline Japanese TTS)
+
+- **Location**: `public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`, `public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`, `public/tts/chibi-yomi/words.tsv`
+- **Package**: `chibi-runtime` (`simulacra-inc/chibi-runtime`)
+- **Model Repositories**: `simulacra-inc/chibi-tts`, `simulacra-inc/chibi-yomi`
+- **License**: Apache License 2.0 (Apache-2.0)
+- **Status**: Redistributed **unmodified** for offline local Japanese text-to-speech synthesis.
+
 ---
 
 ## 3. Major Open-Source Dependencies
@@ -45,6 +53,7 @@ This project (**2D Rig Companion**) is distributed as source code under the **GN
 | Package | Role | License |
 | :--- | :--- | :--- |
 | `@mediapipe/tasks-vision` | Local ARKit 52 face landmarking | Apache-2.0 |
+| `chibi-runtime` | Local offline Japanese TTS (`chibi-tts` / `chibi-yomi`) WebAssembly runtime | Apache-2.0 |
 | `electron` *(optional)* | Standalone desktop companion runtime | MIT |
 | `koffi` *(optional)* | Native FFI for macOS CoreGraphics / Win32 interop | MIT |
 | `react` / `react-dom` | UI rendering | MIT |
