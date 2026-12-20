@@ -16,9 +16,9 @@
 
 | ウィンドウ | URL モード / Preload | ウィンドウ仕様 | 概要・振る舞い | 備考（制約・セキュリティ） |
 | :--- | :--- | :--- | :--- | :--- |
-| **ペット本体** | `?mode=pet`<br>[pet-preload.cjs](../electron/pet-preload.cjs) | 初期 `340×460` / 透過 / フレームレス / 影なし / `focusable: false` / 最前面 / `skipTaskbar: true` | 2D リグキャラクターとパーティクルを描画する常駐ウィンドウ。起動時は非フォーカス表示（`showInactive()`）。 | `resizable: false`（リサイズ時は macOS のみ一時的に `setResizable(true)` 経由で変更）。`backgroundThrottling: false`。キャラパック 0 件時はセットアップ案内カードを表示。 |
-| **独立オーバーレイ会話** | `?mode=chat`<br>[pet-chat-preload.cjs](../electron/pet-chat-preload.cjs) | 固定 `320×300` / 透過 / フレームレス / 影なし / `focusable: true` / 最前面 / `skipTaskbar: true` | すりガラス調の吹き出し UI で AI 会話を実行。起動時に事前生成（非表示）し、開く際にペット位置へ追従配置してフォーカス取得。 | 閉じる操作（`×` / `Esc` / ウィンドウクローズ）は破棄せず `hide()` で履歴と状態を維持。 |
-| **独立設定ウィンドウ** | `?mode=settings`<br>[pet-settings-preload.cjs](../electron/pet-settings-preload.cjs) | 初期 `680×540`（最小 `540×420`） / 標準フレーム / 不透明 / リサイズ可 / `alwaysOnTop: false` | 一般（表示言語・居眠り）・AI / モデル・キャラクター（汎用性格プリセット・キャラクターの容姿テキスト（編集・自動生成）・追加指示・感情バッジ）・ワークスペース案内を管理するネイティブ調設定画面。 | OS のライト／ダーク外観（`prefers-color-scheme`）に自動追従。ウィンドウタイトルは日英対応（`2D Rig Companion 設定` / `2D Rig Companion Settings`）。閉じると破棄し次回再生成。 |
+| **ペット本体** | `?mode=pet`<br>[pet-preload.cjs](../electron/pet-preload.cjs) | 初期 `340×460` / 透過 / フレームレス / 影なし / `focusable: false` / 最前面 / `skipTaskbar: true` | 2D リグキャラクターとパーティクルを描画し、ローカル日本語 TTS の再生も担う常駐ウィンドウ。起動時は非フォーカス表示（`showInactive()`）。 | `resizable: false`（リサイズ時は macOS のみ一時的に `setResizable(true)` 経由で変更）。`backgroundThrottling: false`。起動時に `autoplay-policy=no-user-gesture-required` を付与し非フォーカス状態でも Web Audio 再生に対応。キャラパック 0 件時はセットアップ案内カードを表示。 |
+| **独立オーバーレイ会話** | `?mode=chat`<br>[pet-chat-preload.cjs](../electron/pet-chat-preload.cjs) | 固定 `320×300` / 透過 / フレームレス / 影なし / `focusable: true` / 最前面 / `skipTaskbar: true` | すりガラス調の吹き出し UI で AI 会話を実行。起動時に事前生成（非表示）し、開く際にペット位置へ追従配置してフォーカス取得。 | 閉じる操作（`×` / `Esc` / ウィンドウクローズ）は破棄せず `hide()` で履歴と状態を維持（進行中のローカル TTS 再生も継続）。 |
+| **独立設定ウィンドウ** | `?mode=settings`<br>[pet-settings-preload.cjs](../electron/pet-settings-preload.cjs) | 初期 `680×540`（最小 `540×420`） / 標準フレーム / 不透明 / リサイズ可 / `alwaysOnTop: false` | 一般（表示言語・居眠り・音声読み上げ）・AI / モデル・キャラクター（汎用性格プリセット・読み上げボイスと試聴・キャラクターの容姿テキスト（編集・自動生成）・追加指示・感情バッジ）・ワークスペース案内を管理するネイティブ調設定画面。 | OS のライト／ダーク外観（`prefers-color-scheme`）に自動追従。ウィンドウタイトルは日英対応（`2D Rig Companion 設定` / `2D Rig Companion Settings`）。閉じると破棄し次回再生成。 |
 
 - **共通セキュリティ設定**（[pet-main.cjs](../electron/pet-main.cjs)）: 全ウィンドウで `contextIsolation: true`、`nodeIntegration: false`、`setWindowOpenHandler` は常に `deny`、`will-navigate` はローカルオリジン（`allowedOrigin` / `localhost` / `127.0.0.1` / `::1`）以外をブロック。
 - **スタンドアロン静的配信**（[petStaticServer.cjs](../electron/petStaticServer.cjs)）: `--url=` 未指定または `--standalone` 起動時、`127.0.0.1:0`（ループバック専用・エフェメラルポート）で `dist/` を配信。`GET`/`HEAD` のみ許可し、パストラバーサル（`..` / `\` / NULL バイト）を拒否。
@@ -91,7 +91,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **頭なでなで** | 目を細めた笑顔・頬赤らめ・なで方向への首傾げ・高速尻尾振り（`tailWagBoost` 最大）。なで終了後 1.05 秒余韻。 | 頭〜髪ゾーン上でカーソルを左右に往復（直近 950ms 内で横移動優位かつ反転 2 回＆総移動 34px 以上、または反転 1 回＆52px 以上） | 開始時に `heart`×2 + `note`×1、継続中は 0.25〜0.39 秒間隔で `heart` / `star` / `note` | クリックスルー固定中・ドラッグ中・リサイズ中は無効。 |
 | **ドラッグ持ち上げ** | 持ち上げ中のジタバタ（両腕バタバタ・両脚交互キック・ぎゅっと閉じ目＋ハの字眉＋「い→あー」1.20 秒周期の口・頬染め控えめ・横移動速度に応じた振り子揺れと髪/服/尻尾への慣性入力）。離すと着地スクワッシュ＆物理衝撃。 | キャラ上を左ドラッグ（5px 以上移動） | 開始時に頭上へ `excl`（`!`/`!?`）×1 + `sweat`（汗滴）×1、継続中は 0.34〜0.50 秒間隔で `sweat` / `excl` | 進行中のクリック表情・なでなで・居眠り・チャット感情を解除して最優先動作。 |
 | **グローバルカーソル追従** | 画面全体のマウス座標に応じて頭・体・視線・腕が滑らかに追従 | 常時（33ms 間隔でメインプロセスから正規化座標を配信） | なし | カメラ顔トラッキングが顔検出中、または Studio 連携の `manual` / `demo` モード時は抑止。 |
-| **居眠り＆起床** | 無操作 **既定 22 秒**（設定画面「一般」で **10〜60 秒** に調整可・有効/無効トグル対応）でうとうと開始、**+10 秒**（既定 32 秒）で完全居眠り（目を閉じ、呼吸速度 0.62 倍、4.6 秒周期で首がゆっくりカクンと下がる）。操作検知やチャットフォーカスで 0.45 秒間「ハッと起きる」反応。 | カーソル 10px 以上移動・クリック・ドラッグ・チャットフォーカス／思考／感情がない状態が継続 → 移動・クリック、または居眠り中にチャットを開く／再フォーカス（ダブルクリック・ショートカット・トレイメニュー含む）で起床 | 居眠り中（`sleepBlend > 0.62`）に 1.25〜1.60 秒間隔で `zzz`（`Z`/`z`）。起床時に `excl`×1 | 居眠り設定 OFF 時・カメラ顔検出中・音声口パク中・チャットウィンドウにフォーカスがある間（`chatFocused`）・チャット思考/感情中は居眠りへ遷移しない。居眠り中からチャットを開いた／再フォーカスした際に `excl` 付きで起床し、チャットを閉じた・別アプリへフォーカスを移した時点で抑止が解除され、その時点から無操作時間を再計測する。起動時初期反映＆設定変更時に即時反映。 |
+| **居眠り＆起床** | 無操作 **既定 22 秒**（設定画面「一般」で **10〜60 秒** に調整可・有効/無効トグル対応）でうとうと開始、**+10 秒**（既定 32 秒）で完全居眠り（目を閉じ、呼吸速度 0.62 倍、4.6 秒周期で首がゆっくりカクンと下がる）。操作検知やチャットフォーカスで 0.45 秒間「ハッと起きる」反応。 | カーソル 10px 以上移動・クリック・ドラッグ・チャットフォーカス／思考／感情・TTS 再生がない状態が継続 → 移動・クリック、または居眠り中にチャットを開く／再フォーカス（ダブルクリック・ショートカット・トレイメニュー含む）で起床 | 居眠り中（`sleepBlend > 0.62`）に 1.25〜1.60 秒間隔で `zzz`（`Z`/`z`）。起床時に `excl`×1 | 居眠り設定 OFF 時・カメラ顔検出中・音声口パク中・**TTS 再生中**・チャットウィンドウにフォーカスがある間（`chatFocused`）・チャット思考/感情中は居眠りへ遷移しない。TTS 再生終了時は `recordActivity()` で無操作タイマーを更新する。居眠り中からチャットを開いた／再フォーカスした際に `excl` 付きで起床し、チャットを閉じた・別アプリへフォーカスを移した時点で抑止が解除され、その時点から無操作時間を再計測する。起動時初期反映＆設定変更時に即時反映。 |
 | **グローバル入力連動頷き** | 他アプリでのタイピングやマウスクリック、およびチャットウィンドウ入力欄でのテキスト入力・日本語 IME 変換に合わせて小さく頷く（キー入力はやや深め・クリックは軽め、約 0.9〜1.14 秒クールダウン、チャット応答頷き直後は 750ms 抑止）。居眠り中は振幅 16%・クールダウン延長で起こさず控えめに反応。 | ① 他アプリへフォーカスがある状態でのキー押下／左右クリック<br>② チャットウィンドウ入力欄でのテキスト入力・日本語 IME 変換（いずれもトレイ「入力に連動して頷く」ON 時） | なし | **他アプリ操作**: [petGlobalInput.cjs](../electron/petGlobalInput.cjs) が macOS CoreGraphics イベントカウンタ（`CGEventSourceCounterForEventType`）を優先監視（キー内容・文字は非取得、自アプリウィンドウフォーカス中は抑止）。<br>**チャット入力**: [PetChatApp.tsx](../src/PetChatApp.tsx) の入力イベント（`onChange` / `onCompositionUpdate`、180ms スロットル・`Esc` 直後 50ms ガード）から [pet-chat-preload.cjs](../electron/pet-chat-preload.cjs) の `pet-chat:typing` IPC 経由でメインプロセスへ通知し既存の `pet:global-input` へ合流（`koffi` や macOS 入力監視権限に非依存、`Enter` 送信・`Esc` 閉鎖・修飾キー・ショートカット・応答待ち中の無効化欄では誤発火しない）。ドラッグ／リサイズ／クリック表情／頭なで／チャット思考（応答待ち）中およびペット非表示中は発火しない（チャット感情・テキスト口パク再生中とは共存）。 |
 | **パーティクル演出システム** | 別レイヤーの 2D Canvas（`pointer-events-none`、DPR 最大 2）で 6 種（`heart`, `star`, `note`, `zzz`, `sweat`, `excl`）を描画 | 各リアクション・チャット感情から自動スポーン | 上限 **42 個**（超過時は古いものから破棄） | 座標はクリック位置・頭部・頭上アンカー＋ウィンドウ幅比率（基準 340px）で補正。 |
 
@@ -101,14 +101,14 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | :--- | :--- | :--- | :--- |
 | **カメラ顔トラッキング（MediaPipe ARKit 52）** | 同梱ローカル資産（`./mediapipe/wasm`, `./mediapipe/face_landmarker.task`）による完全ローカル顔追跡（頭 3 軸・目・視線・眉・口・頬・One-Euro フィルタ平滑化）。GPU デリゲート失敗時は CPU 自動フォールバック。 | トレイ／右クリックメニュー「カメラ顔トラッキング」 | ペット専用補正 `petEyeCompensation: true`（[petFaceCompensation.ts](../src/engine/petFaceCompensation.ts)）が有効になり、画面右下配置での下向き視線による半目誤検知防止・左右まばたき同期（ウィンク維持）・視線センタリングを適用。顔検出中はオート瞬き・カーソル追従を停止。 |
 | **視線・正面キャリブレーション** | 現在の頭姿勢・視線・まばたき・顎開きをニュートラル基準点として記録 | トレイ／右クリックメニュー「視線・正面を補正」 | カメラ顔トラッキング稼働中のみ選択可。完了時に 1.5 秒トースト表示。 |
-| **マイクリップシンク** | マイク入力の RMS 音量からリアルタイムに `ParamMouthOpenY` を駆動（Web Audio `AnalyserNode`, `fftSize = 256`） | トレイ／右クリックメニュー「マイクリップシンク」 | チャットのテキスト駆動口パクより優先される。 |
+| **マイクリップシンク** | マイク入力の RMS 音量からリアルタイムに `ParamMouthOpenY` を駆動（Web Audio `AnalyserNode`, `fftSize = 256`） | トレイ／右クリックメニュー「マイクリップシンク」 | TTS 口パクおよび無音テキスト口パクより優先される（最優先は Studio 連携 `remoteFrame`）。 |
 | **Studio 連携**（開発モード限定） | Vite 開発サーバーの WebSocket（`/pet-ws?role=pet`）および親プロセス IPC 経由で Web スタジオと双方向同期 | 開発時（`import.meta.env.DEV` かつ `?standalone=1` でない場合）に自動接続 | **スタンドアロンビルド `2DRigCompanion.app` では無効**（`standalone=1` かつ production ビルドのため接続しない）。開発連携時は Studio からの `state:sync`（キャラ・物理/トラッキング設定・`partStates`・手動パラメータ・カメラ/マイク引き継ぎ）、`frame:params`（TTS 口パク最優先・TTL 250ms）、`tracking:command`、親 IPC コマンド（`show`/`toggle-visible`/`toggle-lock`/`reset-bounds`/`quit`）を受信し、ペット側から `pet:status` / `pet:telemetry`（約 15fps）/ `pet:character-changed` を送信。 |
 
 ---
 
 ## 3. AI 会話機能（Antigravity CLI `agy` 連携）
 
-実装: [pet-main.cjs](../electron/pet-main.cjs), [petAgyClient.cjs](../electron/petAgyClient.cjs), [petPersonas.cjs](../electron/petPersonas.cjs), [PetChatApp.tsx](../src/PetChatApp.tsx), [PetApp.tsx](../src/PetApp.tsx), [viseme.ts](../src/engine/viseme.ts)
+実装: [pet-main.cjs](../electron/pet-main.cjs), [petAgyClient.cjs](../electron/petAgyClient.cjs), [petPersonas.cjs](../electron/petPersonas.cjs), [PetChatApp.tsx](../src/PetChatApp.tsx), [PetApp.tsx](../src/PetApp.tsx), [viseme.ts](../src/engine/viseme.ts), [petTtsWorker.ts](../src/engine/petTtsWorker.ts), [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts), [petTtsText.ts](../src/engine/petTtsText.ts)
 
 ### 起動導線と会話 UI の操作
 
@@ -116,9 +116,9 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | :--- | :--- | :--- | :--- |
 | **会話オーバーレイ起動** | ペット頭上（または左右）に `320×300` の吹き出しウィンドウを表示し入力欄へ自動フォーカス | ① ペット本体を**ダブルクリック**（280ms・20px 以内、不透明ピクセル上）<br>② トレイ／右クリックメニュー「**話しかける**」<br>③ グローバルショートカット **`CommandOrControl+Shift+Space`** | ペットが非表示中に起動した場合はペット本体も自動表示。macOS では `app.focus({ steal: true })` で確実にフォーカス取得。 |
 | **メッセージ送信・IME 誤送信防止** | 1 行テキスト入力欄から `agy` へプロンプト送信 | `Enter` キー または 送信ボタン | `e.nativeEvent.isComposing`・`isComposingRef`・`e.keyCode === 229` に加え、macOS Chromium/WebKit 対策として **`compositionend` 後 30ms 以内の `Enter` を無視**。`Shift+Enter` は送信しない。 |
-| **ウィンドウを閉じる** | 会話履歴を保持したまま吹き出しを非表示化 | **`Esc`** キー（IME 変換中は無視）、ヘッダ `×` ボタン、トレイ「会話を閉じる」、グローバルショートカット | 再度開くと前回履歴がそのまま表示される。 |
-| **送信キャンセル（停止）** | 実行中の `agy` 子プロセスを中断しアイドル状態へ戻す | 送信中に表示される赤色の「**停止**」ボタン | 子プロセスへ `SIGTERM`（3 秒後に未終了なら `SIGKILL`）。キャンセル時はエラーメッセージを追加しない。 |
-| **会話リセット** | アクティブキャラの `conversation_id` と表示履歴を消去 | チャットヘッダのリセットボタン（↻） または トレイ／右クリックメニュー「会話をリセット」 | 対象キャラが応答生成中だった場合は実行中リクエストもキャンセル。他キャラの会話履歴は保持。 |
+| **ウィンドウを閉じる** | 会話履歴を保持したまま吹き出しを非表示化 | **`Esc`** キー（IME 変換中は無視）、ヘッダ `×` ボタン、トレイ「会話を閉じる」、グローバルショートカット | 再度開くと前回履歴がそのまま表示される。再生中のローカル日本語 TTS はチャット窓を閉じても停止せず継続再生される。 |
+| **送信キャンセル／読み上げ停止** | 実行中の `agy` 子プロセス中断、または再生中のローカル TTS の即時停止 | ① 応答待機中に表示される赤色の「**停止**」ボタン<br>② TTS 読み上げ中にチャットヘッダーへ表示される読み上げ停止アイコンボタン | 応答待機中は子プロセスへ `SIGTERM`（3 秒後に未終了なら `SIGKILL`）を送りエラー履歴は追加しない。応答完了後の TTS 再生中も `pet-chat:cancel` 経由で読み上げと口パクを即時停止できる。 |
+| **会話リセット** | アクティブキャラの `conversation_id` と表示履歴を消去 | チャットヘッダのリセットボタン（↻） または トレイ／右クリックメニュー「会話をリセット」 | 対象キャラが応答生成中だった場合は実行中リクエストもキャンセルし、再生中のローカル TTS も即時停止。他キャラの会話履歴は保持。 |
 | **ヘッダ表示・UX 補助** | ステータスドット（緑=待機 / 黄点滅=現キャラ考え中 / 水色点滅=他キャラ応答中）、キャラ名／思考中表示、使用モデル名ピルを表示 | 自動 | 応答完了後に入力欄へ自動フォーカス復帰。メッセージ追加・キャラ切替・バッジ設定変更時に履歴末尾へ自動スクロール。メッセージ本文はテキスト選択・コピー可。 |
 
 ### キャラクター別会話管理・切替時の挙動
@@ -129,14 +129,14 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 - **送信中にキャラを切り替えた場合の挙動**:
   - `agy` 同時実行数は **アプリ全体で 1 件に排他制御** されるため、別キャラへ切り替えても入力欄は無効化され他キャラ応答中ステータスを表示、停止ボタンは引き続き利用可能。
   - 応答が返ると**元の送信キャラクターの履歴・`conversation_id`** に保存され、現在表示中のキャラと異なる場合はリグの頷き・感情・口パク演出はスキップされる（`evt.characterId !== characterIdRef.current`）。
-- **設定変更との連動**: 表示言語・モデル変更時は会話履歴・`conversation_id` を維持。性格プリセット、**容姿テキストの実効値**、または追加指示を変更した場合は**対象キャラクターのみ**会話履歴と `conversation_id` を自動リセット。
+- **設定変更との連動**: 表示言語・モデル・**読み上げボイス（`voice` のみ）** の変更時は会話履歴・`conversation_id` を維持。性格プリセット、**容姿テキストの実効値**、または追加指示を変更した場合は**対象キャラクターのみ**会話履歴と `conversation_id` を自動リセット。
 
-### 構造化応答・6 感情 2D リグ連動・テキスト駆動口パク
+### 構造化応答・6 感情 2D リグ連動・ローカル日本語 TTS・口パク
 
 - **JSON Schema 構造化応答**: `agy` 実行時に `--output-format json` と `--json-schema` を渡し、`{ reply: string (必須), emotion: enum[6種] (必須), intensity?: number[0..1] }` を要求。
 - **思考中モーション**: 送信開始（`phase: 'thinking'`）で首を優しく傾げ上目遣い＋発光パーツ脈動（居眠り抑止）。
 - **6 感情の表情・パーティクル・日英バッジ対応表**（[petPersonas.cjs](../electron/petPersonas.cjs) / [petInteractions.ts](../src/engine/petInteractions.ts) / [PetChatApp.tsx](../src/PetChatApp.tsx)）:
-  - 応答到着時（`phase: 'speaking'`）に毎回うなずき（`triggerChatReplyNod`）＋テキスト口パクを実行し、`neutral` 以外は強度 `intensity`（未指定時は `0.85`）に応じた **3.6〜4.4 秒** のフェードイン／保持／フェードアウトで表情を適用。
+  - 応答到着時（`phase: 'speaking'`）に毎回うなずき（`triggerChatReplyNod`）＋口パク（TTS 有効かつ日本語発話時はローカル音声＋TTS 口パク、それ以外は無音テキスト口パク）を実行し、`neutral` 以外は強度 `intensity`（未指定時は `0.85`）に応じた **3.6〜4.4 秒** のフェードイン／保持／フェードアウトで表情を適用。
 
 | 感情 ID | 日本語 / 英語バッジ | 2D リグ表情・動きの特徴 | 連動パーティクル（強度閾値） |
 | :--- | :---: | :--- | :--- |
@@ -148,10 +148,15 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **`smug`** | ドヤ / Smug | 半目ニヤリ・左右非対称眉・首傾げ＆口角横引き・尻尾振り中・オート瞬き抑止 | `star`×2（`intensity >= 0.40`） |
 
 - **感情バッジ表示**: 設定「チャットに感情バッジを表示」（初期 OFF）を ON にすると、アシスタント発話ラベル横に解決言語の感情ピルを表示。
-- **テキスト駆動口パク（マイク優先）**:
-  - マイク音声リップシンクが OFF の場合、応答テキストからコードブロック・URL を除去し先頭 90 文字を [viseme.ts](../src/engine/viseme.ts) の `buildVisemeTimeline(snippet, 1.35)` で `REST`/`A`/`I`/`U`/`E`/`O` 時間軸に変換（かな・英語・数字・漢字/中国語ピンイン対応）。
-  - 再生時間は **0.7 秒〜最大 4.5 秒**（末尾 350ms フェードアウト）。タイムライン生成失敗・空文字時は 920ms の簡易 AIUEO フォールバックを再生。
-  - **マイク音声リップシンク ON 時**はマイク音量が優先され、テキスト駆動口パクは実行されない。
+- **ローカル日本語読み上げ（TTS / `chibi-tts`）**（[petTtsWorker.ts](../src/engine/petTtsWorker.ts) / [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts) / [petTtsText.ts](../src/engine/petTtsText.ts)）:
+  - **完全オフライン 24 kHz 合成**: `chibi-runtime`（WebAssembly / Web Worker）とローカル同梱の int4 モデル＆辞書（`public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`、`public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`、`public/tts/chibi-yomi/words.tsv`、Apache-2.0）を `{ base: <./tts 解決URL>, cache: false }` で読み込み、外部通信なしで日本語音声を合成。
+  - **遅延ロード＆メモリ解放**: 設定 `tts.enabled === false`（既定）の間は Web Worker を起動せず、有効かつ初回日本語発話（または設定の試聴ボタン押下）時にのみロード。設定で OFF に戻した際、OFF 状態での試聴完了時、およびアプリ終了時は `worker.terminate()` で WASM メモリを即時解放。
+  - **テキスト前処理＆日本語判定**: コードブロック（```` ```...``` ```` / `~~~...~~~`）・画像記法・URL・Markdown 記号（見出し・リスト・強調・引用・HTML タグ等）を除去し、長文は上限 **500 文字** で文／読点境界を優先して安全に区切る。英語モード（`en`）またはかな・漢字を含まない非日本語テキストは TTS をスキップし、既存の無音 `viseme.ts` 口パクへ自動フォールバック（設定画面の試聴のみ表示言語に関わらず日本語で再生）。
+  - **文単位合成＆連続キュー再生・即時停止**: Worker 内で `speaker.utterances()` + `speaker.synthesize()` を文単位で回し、Transferable な `Float32Array` を順次メインスレッドへ返却して `AudioContext` + `AnalyserNode` + `GainNode` で連続再生。世代トークンにより、新規応答・チャット停止ボタン・会話リセット・キャラ切替・ペット非表示・アプリ終了時は再生中音声と後続キューを即時破棄する一方、チャット窓を閉じただけの場合は読み上げを継続。
+  - **非フォーカス自動再生＆居眠り連動**: Electron 起動時（`app.whenReady()` 前）に `autoplay-policy=no-user-gesture-required` を設定し、`focusable: false` のペットウィンドウ（`?mode=pet`）でも確実に再生。再生中は居眠り遷移を抑止し、再生終了時に `recordActivity()` で無操作タイマーを更新。
+- **口パク優先順位と無音テキスト口パク**:
+  - **口パク優先順位**: **Studio 連携 `remoteFrame`**（`frame:params`、TTL 250ms） ＞ **マイクリップシンク** ＞ **TTS 口パク**（文ごとの `buildVisemeTimeline()` を実音声長にスケーリング＋`AnalyserNode` RMS 振幅変調） ＞ **無音テキスト口パク**。
+  - **無音テキスト口パク（フォールバック）**: TTS が OFF・英語モード・非日本語テキスト・合成スキップ時は、応答テキストからコードブロック・URL を除去した先頭 90 文字を [viseme.ts](../src/engine/viseme.ts) の `buildVisemeTimeline(snippet, 1.35)` で `REST`/`A`/`I`/`U`/`E`/`O` 時間軸に変換して再生（**0.7 秒〜最大 4.5 秒**、末尾 350ms フェードアウト、空文字時は 920ms の簡易 AIUEO フォールバック）。
 - **スキーマ非対応時フォールバック＆3 段階パース**（[petAgyClient.cjs](../electron/petAgyClient.cjs)）:
   - 応答パース優先順: ① `structured_output` オブジェクト → ② `response` 文字列内の生 JSON または単一 Markdown JSON コードフェンス → ③ プレーンテキスト（`emotion = 'neutral'`, `intensity = null`）。
   - `agy` が `--json-schema`／structured-output 非対応を示すエラーを返し、残りタイムアウトが十分（最低 `500ms` 以上）な場合、**`--json-schema` なしで 1 回だけ自動リトライ**を実行。
@@ -169,11 +174,13 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **一般** | **表示言語** | 実装済 | `自動`（OS 追従、`auto`）/ `日本語`（`ja`）/ `English`（`en`）のラジオ切替。選択即保存し、メニュー・チャット・設定画面・エラー表記へ即時反映。 | 進行中の会話履歴は維持される。 |
 | | **無操作時に居眠りする** | 実装済 | トグルスイッチ（既定 ON）。切替即保存し、ペット本体へ即時反映（OFF 時は進行中の居眠りも解除）。 | 起動時は `pet:get-settings` で初期反映、変更時は `sleep-settings-changed` で即時反映。 |
 | | **うとうと開始までの秒数** | 実装済 | スライダー（180ms デバウンス保存・操作終了時は即時確定）および数値入力（**10〜60 秒**、既定 **22 秒**）、「初期値 (22秒) に戻す」ボタン。 | 完全居眠りはうとうと開始 **+10 秒** 後として自動算出・表示。居眠り OFF 時は操作無効化表示。 |
+| | **音声読み上げ（日本語）** | 実装済 | ON/OFF トグル（既定 **OFF**）、読み上げ速度スライダー（**`0.7`〜`1.5` 倍**、既定 **`1.0` 倍**・標準リセットボタン付き）、音量スライダー（**`0.0`〜`1.0`** / `0%〜100%`、既定 **`1.0`**）。 | 変更はペット本体へ即時反映（`tts-settings-changed`）。OFF 切替時は Worker を即解放。英語モードや非日本語応答時は自動で無音口パクへフォールバック。 |
 | **AI / モデル** | **モデル選択ラジオ一覧** | 実装済 | `CLI デフォルト（自動）`（`null`）または `agy models` で取得したモデル一覧から選択。選択即保存。 | 保存済みモデル ID が最新一覧に存在しない場合も「現在の設定値」バッジ付きで保持表示。変更しても進行中会話は維持。 |
 | | **一覧を再取得** | 実装済 | 右上ボタンで `agy models` を再実行し一覧とチャット画面表示を更新。 | アプリ起動時にも自動で事前取得（`prefetchAgyModels`）。失敗時はエラーバナー表示。 |
 | | **現在の選択モデル / 保存ステータス / `agy` パス表示** | 実装済 | 現在のモデル名・ID、保存状態バッジ、解決済み `agy` バイナリパス（コピー可）を表示。 | — |
 | **キャラクター** | **編集対象キャラタブ** | 実装済 | ローカル配置された全キャラクターパックをタブ切替して個別編集（0 件時は配置ガイドを表示）。 | 現在ペットに表示中のキャラに緑ドット、未保存の容姿テキストまたは追加指示があるキャラに「未保存」バッジを表示。 |
 | | **性格・口調プリセット** | 実装済 | ドロップダウンで選択即保存＋読み取り専用プレビュー（説明文・プロンプト全文、日英切替対応）を表示。 | 全キャラ共通の **汎用 5 プリセット**（既定 `friendly`）:<br>1. `friendly`: 親しみやすい相棒 / Friendly Companion<br>2. `polite`: 丁寧・おしとやか / Polite & Gentle<br>3. `tsundere`: ツンデレ / Tsundere<br>4. `cool`: クール・簡潔 / Cool & Concise<br>5. `playful`: お茶目・ゆるめ / Playful & Casual<br>変更時に対象キャラの進行中会話を自動リセット。 |
+| | **読み上げボイス＆試聴** | 実装済 | キャラ別に日本語読み上げボイス（`mio` / `yamato`、既定 `mio`）をドロップダウン選択即保存。「**試聴**」ボタンで現在の速度・音量・選択ボイスによりサンプル文をペット本体で再生。 | **ボイスのみの変更時は会話履歴・`conversation_id` をリセットしない**（`tts-voice-changed` でペット本体へ即時反映）。 |
 | | **自分の容姿（外見テキスト）** | 実装済 | テキストエリアで確認・編集 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で空文字上書き（注入無効化）、`pack.json` 既定値がある場合は「**既定値に戻す**」でユーザー上書きを解除し既定値へ復帰。<br>「**`master.png` から自動生成**」ボタンで画像から外見要約ドラフトを自動生成。 | 上限 **300 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム、目安 150〜200 文字・箇条書き 3〜5 行）。「パック既定値」／「カスタム保存済み」バッジ表示。自動生成は ① `assets-src/<id>/master.png` → ② `.app` / `dist` 同梱 `dist/characters/<id>/master.png` → ③ ファイル選択ダイアログ（`png`/`jpg`/`jpeg`/`webp`）の順で画像を解決し、**ドラフト欄へ反映**（自動保存はせず確認・編集後に保存）。実効値の保存変更時に対象キャラの会話を自動リセット。 |
 | | **追加の指示（カスタム指示）** | 実装済 | テキストエリア入力 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で消去。 | 上限 **500 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム）。保存変更時に対象キャラの会話を自動リセット。 |
 | | **チャットに感情バッジを表示** | 実装済 | トグルスイッチ（初期 OFF）。切替即保存し、開いているチャット画面へ即時反映。 | 会話履歴はリセットされない。 |
@@ -183,21 +190,25 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 ### 永続化ファイルとスキーマ・マイグレーション仕様
 
 - **設定ファイル**: `userData/pet-settings.json`（`2DRigCompanion.app` では `~/Library/Application Support/2d-rig-companion/pet-settings.json`）
-  - **スキーマバージョン**: `schemaVersion: 4`（[petSettingsStore.cjs](../electron/petSettingsStore.cjs)）
+  - **スキーマバージョン**: `schemaVersion: 5`（[petSettingsStore.cjs](../electron/petSettingsStore.cjs)）
   - **保存項目**:
-    - `schemaVersion`: 整数（既定 `4`）
+    - `schemaVersion`: 整数（既定 `5`）
     - `language`: `'auto' | 'ja' | 'en'`（既定 `'auto'`）
     - `selectedModel`: `string | null`（既定 `null` = CLI デフォルト）
     - `sleep.enabled`: `boolean`（既定 `true`）
     - `sleep.drowsyStartSeconds`: 整数（既定 `22`、`10`〜`60` の範囲に丸め・クランプ）
+    - `tts.enabled`: `boolean`（既定 `false`）
+    - `tts.speed`: 数値（既定 `1.0`、`0.7`〜`1.5` にクランプ）
+    - `tts.volume`: 数値（既定 `1.0`、`0.0`〜`1.0` にクランプ）
     - `workspace.allowedDirs`: `string[]`（既定 `[]`、重複除去・トリム正規化。**将来拡張用予約フィールド**）
     - `chatUi.showEmotionBadge`: `boolean`（既定 `false`）
     - `personas.<characterId>.presetId`: `string`（汎用 5 プリセット ID。旧プリセット ID は自動マッピング、不正値は `friendly` へフォールバック）
     - `personas.<characterId>.customInstruction`: `string`（既定 `""`、最大 500 Unicode 文字）
     - `personas.<characterId>.appearance`: `string`（任意・最大 **300 Unicode 文字**。文字列保存時はユーザー上書きとして優先され、`""` 指定で容姿注入を明示的に無効化。未設定または `null` パッチでキー削除時は `pack.json` の既定 `appearance` へフォールバック）
+    - `personas.<characterId>.voice`: `'mio' | 'yamato'`（既定 `'mio'`。不正値は `'mio'` へフォールバック）
   - **マイグレーション＆安全性**:
-    - v1 / v2 / v3 設定を読み込んだ場合、インメモリで v4 構造へ正規化補完し（旧プリセット ID 変換含む）、次回保存時に v4 として書き出す。
-    - 未知のトップレベル／ネストフィールドおよび将来の高バージョン番号（`>= 4`）は前方互換のため保持しつつ、`__proto__` / `constructor` / `prototype` キーは除去。
+    - v1 / v2 / v3 / v4 設定を読み込んだ場合、インメモリで v5 構造へ正規化補完し（旧プリセット ID 変換・`tts` および `personas.<id>.voice` 既定値補完含む）、次回保存時に v5 として書き出す。
+    - 未知のトップレベル／ネストフィールドおよび将来の高バージョン番号（`>= 5`）は前方互換のため保持しつつ、`__proto__` / `constructor` / `prototype` キーは除去。
     - 破損・欠損ファイル時はデフォルト設定へフォールバック。書き込みは同ディレクトリの一時ファイル経由で `renameSync` するアトミック書き込み。
 - **ウィンドウ位置ファイル**: `userData/pet-bounds.json`（`{ x, y, width, height }` を保存）
 - **永続化されないデータ**: チャット表示履歴（`chatMessagesByCharacter`）、各キャラの `conversation_id`、トレイの一時トグル状態（表示／非表示・クリックスルー固定・入力連動頷き・カメラ・マイク）はメモリ保持のみでアプリ終了時に初期化。
@@ -213,6 +224,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **Antigravity CLI（`agy`）** | **パス解決優先順**（[petAgyClient.cjs](../electron/petAgyClient.cjs)）:<br>1. 環境変数 `PET_AGY_PATH`（指定かつファイル存在時）<br>2. `/Applications/Gemini.app/Contents/Helpers/agy`（存在時）<br>3. `agy`（`PATH` フォールバック） | 未検出（`ENOENT`）時はチャットに解決言語で未検出エラーを表示。実行時は `shell: false`・`stdio: ['ignore', 'pipe', 'pipe']`、隔離作業ディレクトリ `<userData>/pet-chat-workspace` を自動作成し `--sandbox --disable-slash-commands` 付きで起動。 |
 | **Electron / `koffi`** | [package.json](../package.json): `electron@^35.7.5`, `koffi@^2.10.3`（`optionalDependencies`）。`2DRigCompanion.app` へ非 ASAR 同梱。 | `koffi` ロード失敗時は macOS CoreGraphics 連携（ロック中修飾キー監視・左ボタン離上監視・他アプリ操作時のグローバル入力連動頷き）が無効化されるがアプリ本体および `pet-chat:typing` IPC 経由のチャット入力連動頷きは継続動作。 |
 | **MediaPipe ローカル資産** | `@mediapipe/tasks-vision@^0.10.22-rc.20250304`、`public/mediapipe/wasm/`、`public/mediapipe/face_landmarker.task`（Apache-2.0 無改変同梱） | ビルド済み `dist/` へ同梱され完全オフライン動作（外部 CDN 不使用）。 |
+| **`chibi-runtime`＆ローカル TTS モデル資産** | `chibi-runtime@^0.2.0`、`public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`、`public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`、`public/tts/chibi-yomi/words.tsv`（Apache-2.0 無改変同梱） | ビルド済み `dist/tts/` および WASM バンドルへ同梱され完全オフラインで 24 kHz 日本語音声合成を実行（`cache: false` でエフェメラルポート問題を回避）。資産の有無は `npm run doctor` の `tts-models` 項目で診断可能。モデル欠損やロード失敗時は無音テキスト口パクへ安全フォールバック。 |
 | **`pinyin-pro`** | `pinyin-pro@^3.29.5` | [viseme.ts](../src/engine/viseme.ts) で中国語テキスト（かなを含まない漢字文）の口型生成時に動的 import。読み込み失敗時は文字コード由来のフォールバック口型を使用。 |
 
 ### macOS 権限と未許可時のフォールバック

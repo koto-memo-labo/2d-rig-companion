@@ -7,7 +7,7 @@
   <a href="./character-pack-guide.ja.md">キャラクターパック作成ガイド</a>
 </p>
 
-外部 SDK 非依存の WebGL2 2D キャラクターリグ Studio およびスタンドアロン **macOS デスクトップコンパニオン**（`2DRigCompanion.app`）です。完全ローカルの MediaPipe ARKit 52 顔トラッキング、Physics3 連動振り子物理、デスクトップ常駐リアクション、Antigravity CLI（`agy`）連携 AI 会話機能を備えています。
+外部 SDK 非依存の WebGL2 2D キャラクターリグ Studio およびスタンドアロン **macOS デスクトップコンパニオン**（`2DRigCompanion.app`）です。完全ローカルの MediaPipe ARKit 52 顔トラッキング、Physics3 連動振り子物理、デスクトップ常駐リアクション、Antigravity CLI（`agy`）連携 AI 会話機能、および `chibi-runtime`（`chibi-tts`）による完全オフライン日本語読み上げ機能を備えています。
 
 > **ソースコードのみ公開（ローカルビルド専用・キャラクターデータ非同梱）**  
 > 本リポジトリは **ソースコードのみ** を公開しており、キャラクター画像・イラスト・リグデータは一切同梱していません。キャラクターパック 0 件の状態でもクリーンにビルド・起動し（空状態ガイドを表示）、利用者自身が手元で用意した 2D キャラクターパックを配置してローカルビルドする前提で設計されています。
@@ -21,7 +21,8 @@
 - **ウィンドウ操作＆マルチディスプレイ対応**: 滑らかなドラッグ移動、比率固定リサイズ（ホイール／右下グリップ、`180px〜900px`）、マルチディスプレイ復帰検証・位置記憶（`userData/pet-bounds.json`）、明暗テーマへ自動追従する macOS テンプレートトレイアイコン。
 - **インタラクション＆物理演出**: 頭・体クリック反応、頭なでなで判定、ドラッグ持ち上げジタバタ、無操作時の居眠り／起床（`10〜60秒` で設定・無効化可、チャットフォーカス中は抑止）、2D パーティクル演出、グローバルカーソル追従、入力連動頷き（チャット入力中＋入力文字を取得しない CoreGraphics グローバル入力）。
 - **AI 会話オーバーレイ（Antigravity CLI `agy` 連携）**: `CommandOrControl+Shift+Space` またはダブルクリックで吹き出しチャットを表示。キャラ別独立会話管理、6 感情（ふつう／うれしい／照れ／びっくり／困った／ドヤ）構造化応答による表情・パーティクル連動、テキスト駆動ビゼーム口パク、汎用 5 性格プリセット（親しみやすい相棒・丁寧／おしとやか・ツンデレ・クール／簡潔・お茶目／ゆるめ）＋カスタム指示に加え、キャラクターの容姿自動認識（`pack.json` の既定 `appearance` 参照および設定画面からの画像自動生成・編集）に対応。
-- **日英バイリンガル UI ＆設定画面（`schemaVersion: 4`）**: 自動（OS 追従）／日本語／英語をメニュー・チャット・エラー表示・設定画面（一般／AI・モデル／キャラクター／ワークスペース案内）へ即時反映。
+- **完全オフライン日本語読み上げ（TTS / `chibi-tts`）**: `chibi-runtime`（WebAssembly / Web Worker）と同梱 int4 モデル（`public/tts/`、`chibi-tts` / `chibi-yomi` / `words.tsv`、Apache-2.0）による 24 kHz ローカル日本語音声合成。遅延ロード＆OFF/終了時の Worker メモリ解放、文単位キュー再生、コードブロック・URL・Markdown 除去前処理、キャラ別ボイス選択（`mio` / `yamato`、変更時に会話履歴を保持）＋試聴、速度（`0.7`〜`1.5`）・音量（`0.0`〜`1.0`）、実音声長スケーリング＋`AnalyserNode` 振幅変調の TTS 口パク（英語モード・非日本語時は無音口パクへ自動フォールバック）、チャットヘッダーの読み上げ停止ボタン、TTS 再生中の居眠り抑止に対応。
+- **日英バイリンガル UI ＆設定画面（`schemaVersion: 5`）**: 自動（OS 追従）／日本語／英語をメニュー・チャット・エラー表示・設定画面（一般［言語・居眠り・音声読み上げ］／AI・モデル／キャラクター［性格・読み上げボイス・容姿・追加指示］／ワークスペース案内）へ即時反映。
 
 ### Web スタジオ（`npm run dev`）
 - **ゼロ SDK WebGL2 2.5D レンダラ**: 4×4 3 次ベジェ FFD、1D ベジェパス変形、WebGL2 ハードウェアステンシル瞳クリッピング、`Body → Neck → Head` 順運動学、前髪越しの半透明眉・まつ毛描画。
@@ -59,7 +60,7 @@ npm run build
 npm run dev
 ```
 
-- **環境診断コマンド（`npm run doctor`）**: Node.js / npm、`node_modules`、Electron バイナリ、`dist/`、キャラクターパック（0 件は正常）、MediaPipe 資産、CLI QA 用 Chrome/Chromium、任意 `agy` CLI、macOS ビルド／入力連動要件を一括確認できます。OS ロケールによる日英自動切替に加え、`--lang=ja|en`・`--json`・`--strict` オプションに対応しており、トラブル時は出力をそのままチャット AI に貼り付けて相談できます。
+- **環境診断コマンド（`npm run doctor`）**: Node.js / npm、`node_modules`、Electron バイナリ、`dist/`、キャラクターパック（0 件は正常）、MediaPipe 資産、ローカル TTS モデル資産（`tts-models`）、CLI QA 用 Chrome/Chromium、任意 `agy` CLI、macOS ビルド／入力連動要件を一括確認できます。OS ロケールによる日英自動切替に加え、`--lang=ja|en`・`--json`・`--strict` オプションに対応しており、トラブル時は出力をそのままチャット AI に貼り付けて相談できます。
 
 ### macOS スタンドアロンアプリ（`2DRigCompanion.app`）のビルド・配置
 
@@ -175,7 +176,7 @@ AI コーディングエージェントへの呼び出し例:
 
 - キャラクターパックをソースコードから完全分離し、キャラ 0 件でもクリーンにビルド・起動できる構成へ刷新（上流の CC BY-NC-ND キャラクター・イラスト資産、ショーケース、デプロイ設定をすべて除去）。
 - 独自のプロジェクト名称 **2D Rig Companion**（`2DRigCompanion.app`, `com.koto-memo-labo.2d-rig-companion`, `userData` ディレクトリ `2d-rig-companion`）へ刷新し、オリジナル汎用デフォルトアイコン生成スクリプトおよび `PET_APP_ICON` 差し替え機能を追加。
-- macOS スタンドアロンアプリ化スクリプト、Antigravity CLI（`agy`）連携 AI 会話オーバーレイ（6 感情構造化応答＋テキスト口パク）、汎用 5 性格プリセット、各種デスクトップリアクション、日英多言語 UI・設定画面（`schemaVersion: 4`）を実装。
+- macOS スタンドアロンアプリ化スクリプト、Antigravity CLI（`agy`）連携 AI 会話オーバーレイ（6 感情構造化応答＋テキスト口パク）、`chibi-runtime`（`chibi-tts` / `chibi-yomi`）による完全ローカル日本語読み上げ（TTS）＆実音声口パク、汎用 5 性格プリセット、各種デスクトップリアクション、日英多言語 UI・設定画面（`schemaVersion: 5`）を実装。
 
 詳細は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) を参照してください。
 
@@ -185,4 +186,5 @@ AI コーディングエージェントへの呼び出し例:
 
 - **ソースコード**: **GNU Affero General Public License v3.0（`AGPL-3.0-only`）** — 全文は [LICENSE](../LICENSE) を参照してください。
 - **同梱 MediaPipe ランタイム資産（`public/mediapipe/`）**: Google MediaPipe の無改変再配布物であり **Apache License 2.0** が適用されます — 全文は [public/mediapipe/LICENSE](../public/mediapipe/LICENSE) を参照してください。
+- **同梱ローカル TTS モデル＆ランタイム資産（`public/tts/`, `chibi-runtime` / `chibi-tts` / `chibi-yomi`）**: `simulacra-inc` による無改変再配布物であり **Apache License 2.0** が適用されます — 詳細は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) を参照してください。
 - **商標非提携表記**: **2D Rig Companion** は独立したオープンソース派生プロジェクトであり、株式会社 Live2D、LangCore Tech / Noumi、Google LLC、Apple Inc. およびその他いかなる商標権者とも提携・承認・スポンサー関係にはありません。本ソフトウェアはプロプライエタリな Cubism SDK を一切同梱・リンクしていません。記載の各種名称・商標は各権利者に帰属します。

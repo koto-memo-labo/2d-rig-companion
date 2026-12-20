@@ -7,7 +7,7 @@
   <a href="./docs/character-pack-guide.md">Character Pack Guide</a>
 </p>
 
-A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Companion** (`2DRigCompanion.app`) with local MediaPipe ARKit 52 face tracking, Physics3 coupled pendulums, interactive desktop reactions, and optional AI chat via Antigravity CLI (`agy`).
+A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Companion** (`2DRigCompanion.app`) with local MediaPipe ARKit 52 face tracking, Physics3 coupled pendulums, interactive desktop reactions, optional AI chat via Antigravity CLI (`agy`), and 100% offline local Japanese text-to-speech powered by `chibi-runtime` (`chibi-tts`).
 
 > **Source-Code-Only Distribution (Local Build Only — No Character Assets Included)**  
 > This repository publishes **source code only** and intentionally ships **zero character artwork, rigs, or illustration assets**. It builds and runs cleanly with 0 character packs installed (displaying a setup guide empty state), and is designed for you to add your own locally prepared 2D character packs before building locally.
@@ -21,7 +21,8 @@ A zero-SDK WebGL2 2D character rig Studio and standalone **macOS Desktop Compani
 - **Window Ergonomics**: Smooth dragging, proportional scroll-wheel / corner-grip resizing (`180px–900px`), multi-display bounds validation & persistence (`userData/pet-bounds.json`), and a macOS menu bar template tray icon that automatically adapts to light/dark themes.
 - **Interactive Reactions & Physics**: Click reactions (head/body), head-pat detection, drag-lift struggle animation, idle drowsy/sleep cycle (configurable `10–60s` or off; suppressed while chat is focused), 2D canvas particle effects, global cursor follow, and input-reactive nodding (during chat typing and via privacy-safe CoreGraphics global input monitoring that never reads typed characters).
 - **AI Chat Overlay (`agy` CLI)**: Floating chat bubble (`CommandOrControl+Shift+Space` or double-click) with per-character isolated conversations, 6-emotion structured responses (`neutral`, `happy`, `shy`, `surprised`, `troubled`, `smug`) driving facial expressions & particles, text-driven viseme lip-sync, 5 character-neutral persona presets (`Friendly Companion`, `Polite & Gentle`, `Tsundere`, `Cool & Concise`, `Playful & Casual`) plus custom instructions, and automatic character appearance awareness (default `pack.json` `appearance` plus image-based auto-generation and editing in Settings).
-- **Bilingual UI & Settings (`schemaVersion: 4`)**: Automatic / Japanese / English language switching across menus, chat overlay, error messages, and the native-styled Settings window (`General`, `AI / Models`, `Character`, and `Workspace` sandbox status).
+- **100% Offline Local Japanese TTS (`chibi-tts`)**: Local 24 kHz Japanese speech synthesis using `chibi-runtime` (WebAssembly in a Web Worker) and bundled int4 models (`public/tts/`, `chibi-tts` / `chibi-yomi` / `words.tsv`, Apache-2.0). Features lazy loading with Worker termination on OFF/quit, sentence-by-sentence queued playback, code-block/URL/Markdown preprocessing, per-character voices (`mio` / `yamato`, switchable without resetting chat history) with preview, speed (`0.7`–`1.5`) & volume (`0.0`–`1.0`) sliders, audio-synced TTS lip-sync (duration-scaled visemes + `AnalyserNode` amplitude modulation, falling back to silent lip-sync in English mode or for non-Japanese text), a chat header stop-speaking button, and sleep suppression during playback.
+- **Bilingual UI & Settings (`schemaVersion: 5`)**: Automatic / Japanese / English language switching across menus, chat overlay, error messages, and the native-styled Settings window (`General` [language, sleep, voice reading], `AI / Models`, `Character` [personality, TTS voice, appearance, custom instructions], and `Workspace` sandbox status).
 
 ### Web Studio (`npm run dev`)
 - **Zero-SDK WebGL2 2.5D Renderer**: 4×4 Cubic Bézier FFD, 1D Bézier path deformation, WebGL2 Hardware Stencil eye clipping, unified `Body → Neck → Head` forward kinematics, and translucent brow/lash passes over bangs.
@@ -59,7 +60,7 @@ npm run build
 npm run dev
 ```
 
-- **Environment Diagnostics (`npm run doctor`)**: Runs a read-only check of Node.js, npm, `node_modules`, Electron, `dist/`, character packs (0 packs is normal), MediaPipe assets, local Chrome/Chromium for `npm run qa:pack`, optional `agy` CLI, and macOS packaging/input prerequisites. Supports `--lang=en|ja` (auto-detected from OS locale by default), `--json`, and `--strict`. If anything fails, you can paste the output directly into an AI chat assistant for troubleshooting.
+- **Environment Diagnostics (`npm run doctor`)**: Runs a read-only check of Node.js, npm, `node_modules`, Electron, `dist/`, character packs (0 packs is normal), MediaPipe assets, local TTS model assets (`tts-models`), local Chrome/Chromium for `npm run qa:pack`, optional `agy` CLI, and macOS packaging/input prerequisites. Supports `--lang=en|ja` (auto-detected from OS locale by default), `--json`, and `--strict`. If anything fails, you can paste the output directly into an AI chat assistant for troubleshooting.
 
 ### Build & Install Standalone macOS App (`2DRigCompanion.app`)
 
@@ -175,7 +176,7 @@ This repository (`koto-memo-labo/2d-rig-companion`) is a modified derivative of 
 
 - Complete decoupling of character packs from source code so 0-pack clean builds succeed out of the box, with all upstream CC BY-NC-ND character/illustration assets and showcase galleries removed.
 - Independent rebranding to **2D Rig Companion** (`2DRigCompanion.app`, `com.koto-memo-labo.2d-rig-companion`, `2d-rig-companion` storage & `userData` paths) with deterministic original default icons and `PET_APP_ICON` override support.
-- Standalone macOS desktop companion packaging, Antigravity CLI (`agy`) AI chat overlay with 6-emotion structured responses & viseme lip-sync, 5 character-neutral persona presets, interactive reactions, and bilingual (JA/EN) Settings (`schemaVersion: 4`).
+- Standalone macOS desktop companion packaging, Antigravity CLI (`agy`) AI chat overlay with 6-emotion structured responses & viseme lip-sync, 100% local Japanese TTS (`chibi-runtime` / `chibi-tts` / `chibi-yomi`) with audio-synced lip-sync, 5 character-neutral persona presets, interactive reactions, and bilingual (JA/EN) Settings (`schemaVersion: 5`).
 
 Full modification and attribution details are documented in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
@@ -185,4 +186,5 @@ Full modification and attribution details are documented in [THIRD_PARTY_NOTICES
 
 - **Source Code**: Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE).
 - **Bundled MediaPipe Runtime Assets (`public/mediapipe/`)**: Unmodified Google MediaPipe assets licensed under **Apache License 2.0** — see [public/mediapipe/LICENSE](./public/mediapipe/LICENSE).
+- **Bundled Local TTS Models & Runtime (`public/tts/`, `chibi-runtime` / `chibi-tts` / `chibi-yomi`)**: Unmodified assets by `simulacra-inc` licensed under **Apache License 2.0** — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 - **Non-Affiliation**: **2D Rig Companion** is an independent open-source derivative project and is not affiliated with, endorsed by, or sponsored by Live2D Inc., LangCore Tech / Noumi, Google LLC, or Apple Inc. This software does not include or link any proprietary Cubism SDK. All trademarks belong to their respective owners.
