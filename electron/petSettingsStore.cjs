@@ -18,11 +18,21 @@ const {
 } = require('./petPersonas.cjs');
 
 const SETTINGS_FILENAME = 'pet-settings.json';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const DEFAULT_SLEEP_ENABLED = true;
 const DEFAULT_SLEEP_DROWSY_START_SECONDS = 22;
 const MIN_SLEEP_DROWSY_START_SECONDS = 10;
 const MAX_SLEEP_DROWSY_START_SECONDS = 60;
+const DEFAULT_TTS_ENABLED = false;
+const DEFAULT_TTS_SPEED = 1.0;
+const MIN_TTS_SPEED = 0.7;
+const MAX_TTS_SPEED = 1.5;
+const DEFAULT_TTS_VOLUME = 1.0;
+const MIN_TTS_VOLUME = 0.0;
+const MAX_TTS_VOLUME = 1.0;
+const DEFAULT_TTS_VOICE = 'mio';
+const SUPPORTED_TTS_VOICES = Object.freeze(['mio', 'yamato']);
+const SUPPORTED_TTS_VOICE_SET = new Set(SUPPORTED_TTS_VOICES);
 const FORBIDDEN_KEYS = FORBIDDEN_CHARACTER_KEYS;
 
 function isPlainObject(value) {
@@ -52,6 +62,11 @@ function createDefaultSettings() {
     sleep: {
       enabled: DEFAULT_SLEEP_ENABLED,
       drowsyStartSeconds: DEFAULT_SLEEP_DROWSY_START_SECONDS,
+    },
+    tts: {
+      enabled: DEFAULT_TTS_ENABLED,
+      speed: DEFAULT_TTS_SPEED,
+      volume: DEFAULT_TTS_VOLUME,
     },
     workspace: {
       allowedDirs: [],
@@ -110,6 +125,57 @@ function normalizeSleep(rawSleep) {
   return result;
 }
 
+function isValidTtsVoice(value) {
+  return typeof value === 'string' && SUPPORTED_TTS_VOICE_SET.has(value);
+}
+
+function normalizeTtsVoice(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    if (SUPPORTED_TTS_VOICE_SET.has(trimmed)) {
+      return trimmed;
+    }
+  }
+  return DEFAULT_TTS_VOICE;
+}
+
+function normalizeTtsSpeed(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_TTS_SPEED;
+  }
+  const clamped = Math.min(MAX_TTS_SPEED, Math.max(MIN_TTS_SPEED, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function normalizeTtsVolume(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_TTS_VOLUME;
+  }
+  const clamped = Math.min(MAX_TTS_VOLUME, Math.max(MIN_TTS_VOLUME, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function normalizeTts(rawTts) {
+  const result = {};
+  if (isPlainObject(rawTts)) {
+    for (const key of Object.keys(rawTts)) {
+      if (FORBIDDEN_KEYS.has(key) || key === 'enabled' || key === 'speed' || key === 'volume') {
+        continue;
+      }
+      result[key] = cloneValue(rawTts[key]);
+    }
+    result.enabled =
+      typeof rawTts.enabled === 'boolean' ? rawTts.enabled : DEFAULT_TTS_ENABLED;
+    result.speed = normalizeTtsSpeed(rawTts.speed);
+    result.volume = normalizeTtsVolume(rawTts.volume);
+  } else {
+    result.enabled = DEFAULT_TTS_ENABLED;
+    result.speed = DEFAULT_TTS_SPEED;
+    result.volume = DEFAULT_TTS_VOLUME;
+  }
+  return result;
+}
+
 function normalizeWorkspace(rawWorkspace) {
   const result = {};
   if (isPlainObject(rawWorkspace)) {
@@ -147,7 +213,8 @@ function normalizePersonaEntry(rawEntry) {
         FORBIDDEN_KEYS.has(key) ||
         key === 'presetId' ||
         key === 'customInstruction' ||
-        key === 'appearance'
+        key === 'appearance' ||
+        key === 'voice'
       ) {
         continue;
       }
@@ -158,9 +225,11 @@ function normalizePersonaEntry(rawEntry) {
     if (typeof rawEntry.appearance === 'string') {
       result.appearance = normalizeAppearance(rawEntry.appearance);
     }
+    result.voice = normalizeTtsVoice(rawEntry.voice);
   } else {
     result.presetId = DEFAULT_PRESET_ID;
     result.customInstruction = '';
+    result.voice = DEFAULT_TTS_VOICE;
   }
   return result;
 }
@@ -182,8 +251,8 @@ function normalizePersonas(rawPersonas) {
 }
 
 /**
- * Normalize an arbitrary parsed JSON value into a valid v4 settings object,
- * migrating v1/v2/v3 settings in-memory and preserving unknown fields for forward compatibility.
+ * Normalize an arbitrary parsed JSON value into a valid v5 settings object,
+ * migrating v1/v2/v3/v4 settings in-memory and preserving unknown fields for forward compatibility.
  */
 function normalizeSettings(raw) {
   const defaults = createDefaultSettings();
@@ -199,6 +268,7 @@ function normalizeSettings(raw) {
       key === 'language' ||
       key === 'selectedModel' ||
       key === 'sleep' ||
+      key === 'tts' ||
       key === 'workspace' ||
       key === 'chatUi' ||
       key === 'personas'
@@ -217,6 +287,7 @@ function normalizeSettings(raw) {
   result.language = normalizePetLanguage(raw.language);
   result.selectedModel = normalizeSelectedModel(raw.selectedModel);
   result.sleep = normalizeSleep(raw.sleep);
+  result.tts = normalizeTts(raw.tts);
   result.workspace = normalizeWorkspace(raw.workspace);
   result.chatUi = normalizeChatUi(raw.chatUi);
   result.personas = normalizePersonas(raw.personas);
@@ -234,6 +305,7 @@ function mergeSettings(baseSettings, patch) {
     if (
       FORBIDDEN_KEYS.has(key) ||
       key === 'sleep' ||
+      key === 'tts' ||
       key === 'workspace' ||
       key === 'chatUi' ||
       key === 'personas'
@@ -253,6 +325,19 @@ function mergeSettings(baseSettings, patch) {
       merged.sleep = nextSleep;
     } else if (patch.sleep === null || patch.sleep === undefined) {
       merged.sleep = normalizeSleep(merged.sleep);
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(patch, 'tts')) {
+    if (isPlainObject(patch.tts)) {
+      const nextTts = isPlainObject(merged.tts) ? cloneValue(merged.tts) : {};
+      for (const key of Object.keys(patch.tts)) {
+        if (FORBIDDEN_KEYS.has(key)) continue;
+        nextTts[key] = cloneValue(patch.tts[key]);
+      }
+      merged.tts = nextTts;
+    } else if (patch.tts === null || patch.tts === undefined) {
+      merged.tts = normalizeTts(merged.tts);
     }
   }
 
@@ -437,6 +522,43 @@ class PetSettingsStore {
     });
   }
 
+  getTts() {
+    return cloneValue(this.loadSettings().tts);
+  }
+
+  setTts(patch = {}) {
+    if (!isPlainObject(patch)) {
+      return this.loadSettings();
+    }
+    const safePatch = {};
+    if (
+      Object.prototype.hasOwnProperty.call(patch, 'enabled') &&
+      typeof patch.enabled === 'boolean'
+    ) {
+      safePatch.enabled = patch.enabled;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(patch, 'speed') &&
+      typeof patch.speed === 'number' &&
+      Number.isFinite(patch.speed)
+    ) {
+      safePatch.speed = normalizeTtsSpeed(patch.speed);
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(patch, 'volume') &&
+      typeof patch.volume === 'number' &&
+      Number.isFinite(patch.volume)
+    ) {
+      safePatch.volume = normalizeTtsVolume(patch.volume);
+    }
+    if (Object.keys(safePatch).length === 0) {
+      return this.loadSettings();
+    }
+    return this.saveSettings({
+      tts: safePatch,
+    });
+  }
+
   getChatUi() {
     return cloneValue(this.loadSettings().chatUi);
   }
@@ -455,6 +577,7 @@ class PetSettingsStore {
       return {
         presetId: DEFAULT_PRESET_ID,
         customInstruction: '',
+        voice: DEFAULT_TTS_VOICE,
       };
     }
     const settings = this.loadSettings();
@@ -464,6 +587,7 @@ class PetSettingsStore {
     return {
       presetId: DEFAULT_PRESET_ID,
       customInstruction: '',
+      voice: DEFAULT_TTS_VOICE,
     };
   }
 
@@ -492,6 +616,20 @@ module.exports = {
   DEFAULT_SLEEP_DROWSY_START_SECONDS,
   MIN_SLEEP_DROWSY_START_SECONDS,
   MAX_SLEEP_DROWSY_START_SECONDS,
+  DEFAULT_TTS_ENABLED,
+  DEFAULT_TTS_SPEED,
+  MIN_TTS_SPEED,
+  MAX_TTS_SPEED,
+  DEFAULT_TTS_VOLUME,
+  MIN_TTS_VOLUME,
+  MAX_TTS_VOLUME,
+  DEFAULT_TTS_VOICE,
+  SUPPORTED_TTS_VOICES,
+  isValidTtsVoice,
+  normalizeTtsVoice,
+  normalizeTtsSpeed,
+  normalizeTtsVolume,
+  normalizeTts,
   createDefaultSettings,
   normalizeSleep,
   normalizeSettings,

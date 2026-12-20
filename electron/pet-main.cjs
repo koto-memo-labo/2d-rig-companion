@@ -28,6 +28,14 @@ const { GlobalInputActivityTracker } = require('./petGlobalInput.cjs');
 const {
   DEFAULT_SLEEP_ENABLED,
   DEFAULT_SLEEP_DROWSY_START_SECONDS,
+  DEFAULT_TTS_ENABLED,
+  DEFAULT_TTS_SPEED,
+  DEFAULT_TTS_VOLUME,
+  DEFAULT_TTS_VOICE,
+  isValidTtsVoice,
+  normalizeTtsVoice,
+  normalizeTtsSpeed,
+  normalizeTtsVolume,
   createPetSettingsStore,
 } = require('./petSettingsStore.cjs');
 const { createPetAgyClient } = require('./petAgyClient.cjs');
@@ -283,6 +291,10 @@ const STANDALONE_USER_DATA_DIR_NAME = '2d-rig-companion';
 if (IS_STANDALONE && typeof app.setPath === 'function' && typeof app.getPath === 'function') {
   app.setPath('userData', path.join(app.getPath('appData'), STANDALONE_USER_DATA_DIR_NAME));
 }
+// Allow non-interactive Web Audio playback for local TTS inside the pet window
+if (app && app.commandLine && typeof app.commandLine.appendSwitch === 'function') {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+}
 const PET_DEBUG = process.env.PET_DEBUG === '1';
 const PET_DEBUG_LOG = process.env.PET_DEBUG_LOG || '';
 
@@ -359,6 +371,7 @@ let chatMessageSeq = 0;
 let chatBusy = false;
 let chatBusyCharacterId = null;
 let activeChatRequestId = 0;
+let petTtsSpeaking = false;
 
 let dragState = null;
 let resizeState = null;
@@ -501,6 +514,14 @@ function sendMainAction(action) {
   win.webContents.send('pet:main-action', action);
 }
 
+function stopPetTts() {
+  if (petTtsSpeaking) {
+    petTtsSpeaking = false;
+    broadcastChatState();
+  }
+  sendMainAction({ type: 'tts-stop' });
+}
+
 function stopGestureLoop(shouldSave = false) {
   if (gestureTimer) {
     clearInterval(gestureTimer);
@@ -625,6 +646,7 @@ function setWindowVisible(visible) {
   } else {
     stopGestureLoop(false);
     lastCtrlUnlockArmed = false;
+    stopPetTts();
     hideChatWindow();
     win.hide();
     stopCursorPolling();
@@ -1094,6 +1116,7 @@ function getChatStateSnapshot() {
     resolvedLanguage,
     messages: hasCharacter ? getCharacterChatMessages(characterId).map((msg) => ({ ...msg })) : [],
     isBusy: chatBusy,
+    isTtsSpeaking: Boolean(petTtsSpeaking),
     busyCharacterId: activeBusyCharacterId,
     busyCharacterName: activeBusyCharacterId
       ? getCharacterDisplayName(activeBusyCharacterId, resolvedLanguage)
@@ -1132,6 +1155,36 @@ function getSleepSettingsSnapshot(currentSettings) {
   };
 }
 
+function getTtsSettingsSnapshot(currentSettings) {
+  if (currentSettings && currentSettings.tts) {
+    return {
+      enabled: Boolean(currentSettings.tts.enabled),
+      speed: normalizeTtsSpeed(currentSettings.tts.speed),
+      volume: normalizeTtsVolume(currentSettings.tts.volume),
+    };
+  }
+  return {
+    enabled: DEFAULT_TTS_ENABLED,
+    speed: DEFAULT_TTS_SPEED,
+    volume: DEFAULT_TTS_VOLUME,
+  };
+}
+
+function getPersonaVoicesSnapshot(currentSettings) {
+  const out = {};
+  if (
+    currentSettings &&
+    currentSettings.personas &&
+    typeof currentSettings.personas === 'object'
+  ) {
+    for (const charId of Object.keys(currentSettings.personas)) {
+      const entry = currentSettings.personas[charId];
+      out[charId] = normalizeTtsVoice(entry && entry.voice);
+    }
+  }
+  return out;
+}
+
 function formatCachedModelsError(cached, locale) {
   if (!cached) return null;
   if (cached.status !== 'error' && !cached.error && !cached.errorCode) {
@@ -1155,6 +1208,7 @@ function getSettingsStateSnapshot() {
   const resolvedLanguage = resolvePetLanguage(language, getSystemLocale());
   const selectedModel = currentSettings ? currentSettings.selectedModel : null;
   const sleep = getSleepSettingsSnapshot(currentSettings);
+  const tts = getTtsSettingsSnapshot(currentSettings);
   const cached = petAgyClient
     ? petAgyClient.getCachedModels()
     : { status: 'idle', models: [], error: null, errorCode: null, errorMeta: null };
@@ -1180,6 +1234,7 @@ function getSettingsStateSnapshot() {
     resolvedLanguage,
     selectedModel,
     sleep,
+    tts,
     modelsStatus: cached.status,
     models: cached.models,
     modelsError: formatCachedModelsError(cached, resolvedLanguage),
@@ -1473,6 +1528,7 @@ function resetChatConversation(targetCharacterId) {
   clearCharacterChatMessages(characterId);
   broadcastChatState();
   if (isTargetRequestInFlight || characterId === getActiveCharacterId()) {
+    stopPetTts();
     sendPetChatActivity({ phase: 'idle', characterId });
   }
 }
@@ -1566,6 +1622,7 @@ function gracefulQuit() {
   stopCursorPolling();
   disposeAgyClient();
   flushSaveBoundsNow();
+  stopPetTts();
   sendMainAction({ type: 'before-quit' });
   setTimeout(() => {
     closeStaticServer();
@@ -1595,6 +1652,7 @@ function buildPetContextMenu() {
           trayState.characterId = ch.id;
           syncTrayToolTip();
           rebuildTrayMenu();
+          stopPetTts();
           sendMainAction({ type: 'select-character', characterId: ch.id });
           broadcastChatState();
           broadcastSettingsState();
@@ -1876,8 +1934,20 @@ function setupIpc() {
     syncTrayToolTip();
     rebuildTrayMenu();
     if (trayState.characterId !== prevCharacterId || nextCharactersKey !== prevCharactersKey) {
+      if (trayState.characterId !== prevCharacterId) {
+        stopPetTts();
+      }
       broadcastChatState();
       broadcastSettingsState();
+    }
+  });
+
+  ipcMain.on('pet:tts-speaking', (event, speaking) => {
+    if (!isFromPetWindow(event)) return;
+    const next = Boolean(speaking);
+    if (next !== petTtsSpeaking) {
+      petTtsSpeaking = next;
+      broadcastChatState();
     }
   });
 
@@ -1897,6 +1967,8 @@ function setupIpc() {
       language,
       resolvedLanguage,
       sleep: getSleepSettingsSnapshot(currentSettings),
+      tts: getTtsSettingsSnapshot(currentSettings),
+      personaVoices: getPersonaVoicesSnapshot(currentSettings),
     };
   });
 
@@ -1991,12 +2063,16 @@ function setupIpc() {
       chatBusy = false;
       chatBusyCharacterId = null;
       broadcastChatState();
+      const latestPersona = petSettingsStore
+        ? petSettingsStore.getPersona(resolvedCharacterId)
+        : persona;
       sendPetChatActivity({
         phase: 'speaking',
         text: rawReply,
         emotion,
         intensity,
         characterId: resolvedCharacterId,
+        voice: normalizeTtsVoice(latestPersona && latestPersona.voice),
       });
       return {
         ok: true,
@@ -2042,15 +2118,24 @@ function setupIpc() {
       return { ok: false, error: 'Unauthorized sender' };
     }
     const cancelledCharacterId = chatBusyCharacterId || getActiveCharacterId();
+    const wasBusy = chatBusy;
+    const wasTtsSpeaking = petTtsSpeaking;
     activeChatRequestId += 1;
     const cancelled = Boolean(petAgyClient && petAgyClient.cancelCurrent());
-    if (cancelled || chatBusy) {
+    if (cancelled || wasBusy) {
       chatBusy = false;
       chatBusyCharacterId = null;
+      petTtsSpeaking = false;
       broadcastChatState();
+      sendMainAction({ type: 'tts-stop' });
       sendPetChatActivity({ phase: 'idle', characterId: cancelledCharacterId });
+    } else {
+      stopPetTts();
+      if (wasTtsSpeaking) {
+        sendPetChatActivity({ phase: 'idle', characterId: cancelledCharacterId });
+      }
     }
-    return { ok: true, cancelled };
+    return { ok: true, cancelled: cancelled || wasTtsSpeaking };
   });
 
   ipcMain.handle('pet-chat:reset', (event, targetCharacterId) => {
@@ -2171,6 +2256,12 @@ function setupIpc() {
     if (typeof patch.appearance === 'string' || patch.appearance === null) {
       safePatch.appearance = patch.appearance;
     }
+    if (typeof patch.voice === 'string') {
+      if (!isValidTtsVoice(patch.voice)) {
+        return { ok: false, error: 'Invalid voice' };
+      }
+      safePatch.voice = patch.voice;
+    }
     if (Object.keys(safePatch).length === 0) {
       return { ok: false, error: 'Empty persona patch' };
     }
@@ -2185,11 +2276,21 @@ function setupIpc() {
         prevPersona.presetId !== nextPersona.presetId ||
         prevPersona.customInstruction !== nextPersona.customInstruction ||
         prevEffectiveAppearance !== nextEffectiveAppearance;
+      const voiceChanged =
+        !prevPersona ||
+        normalizeTtsVoice(prevPersona.voice) !== normalizeTtsVoice(nextPersona.voice);
       if (changed) {
         resetChatConversation(normalizedCharacterId);
       }
+      if (voiceChanged || Object.prototype.hasOwnProperty.call(safePatch, 'voice')) {
+        sendMainAction({
+          type: 'tts-voice-changed',
+          characterId: normalizedCharacterId,
+          voice: normalizeTtsVoice(nextPersona.voice),
+        });
+      }
       debugLog(
-        `pet settings persona updated characterId=${normalizedCharacterId} presetId=${nextPersona.presetId} customChars=${Array.from(nextPersona.customInstruction).length} appearanceChars=${Array.from(nextEffectiveAppearance).length} reset=${changed}`
+        `pet settings persona updated characterId=${normalizedCharacterId} presetId=${nextPersona.presetId} voice=${normalizeTtsVoice(nextPersona.voice)} customChars=${Array.from(nextPersona.customInstruction).length} appearanceChars=${Array.from(nextEffectiveAppearance).length} reset=${changed}`
       );
       broadcastSettingsState();
       return {
@@ -2347,6 +2448,82 @@ function setupIpc() {
       debugLog(`pet settings set-sleep failed: ${message}`);
       return { ok: false, error: tMain(getResolvedLanguage(), 'errorSettingsSaveFailed') };
     }
+  });
+
+  ipcMain.handle('pet-settings:set-tts', (event, patch) => {
+    if (!isFromSettingsWindow(event)) {
+      return { ok: false, error: 'Unauthorized sender' };
+    }
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      return { ok: false, error: 'Invalid tts patch' };
+    }
+    if (!petSettingsStore) {
+      return { ok: false, error: 'Settings store is not initialized' };
+    }
+    const safePatch = {};
+    if (typeof patch.enabled === 'boolean') {
+      safePatch.enabled = patch.enabled;
+    }
+    if (typeof patch.speed === 'number' && Number.isFinite(patch.speed)) {
+      safePatch.speed = normalizeTtsSpeed(patch.speed);
+    }
+    if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) {
+      safePatch.volume = normalizeTtsVolume(patch.volume);
+    }
+    if (Object.keys(safePatch).length === 0) {
+      return { ok: false, error: 'Empty tts patch' };
+    }
+    try {
+      petSettings = petSettingsStore.setTts(safePatch);
+      const nextTts = getTtsSettingsSnapshot(petSettings);
+      debugLog(
+        `pet settings tts updated enabled=${nextTts.enabled} speed=${nextTts.speed} volume=${nextTts.volume}`
+      );
+      if (!nextTts.enabled && petTtsSpeaking) {
+        petTtsSpeaking = false;
+        broadcastChatState();
+      }
+      broadcastSettingsState();
+      sendMainAction({ type: 'tts-settings-changed', tts: nextTts });
+      return { ok: true, state: getSettingsStateSnapshot() };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      debugLog(`pet settings set-tts failed: ${message}`);
+      return { ok: false, error: tMain(getResolvedLanguage(), 'errorSettingsSaveFailed') };
+    }
+  });
+
+  ipcMain.handle('pet-settings:preview-tts', (event, options) => {
+    if (!isFromSettingsWindow(event)) {
+      return { ok: false, error: 'Unauthorized sender' };
+    }
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+      return { ok: false, error: 'Pet window is not available' };
+    }
+    const currentSettings = petSettingsStore ? petSettingsStore.loadSettings() : null;
+    const currentTts = getTtsSettingsSnapshot(currentSettings);
+    const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
+    const voice = normalizeTtsVoice(opts.voice || DEFAULT_TTS_VOICE);
+    const speed =
+      typeof opts.speed === 'number' && Number.isFinite(opts.speed)
+        ? normalizeTtsSpeed(opts.speed)
+        : currentTts.speed;
+    const volume =
+      typeof opts.volume === 'number' && Number.isFinite(opts.volume)
+        ? normalizeTtsVolume(opts.volume)
+        : currentTts.volume;
+    const text =
+      typeof opts.text === 'string' && opts.text.trim()
+        ? opts.text.trim()
+        : tMain('ja', 'ttsPreviewSample');
+    sendMainAction({
+      type: 'tts-preview',
+      voice,
+      speed,
+      volume,
+      text,
+    });
+    return { ok: true };
   });
 
   ipcMain.handle('pet-settings:refresh-models', async (event) => {

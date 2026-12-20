@@ -10,6 +10,7 @@ import {
   Loader2,
   MessageSquareText,
   Moon,
+  Play,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,6 +18,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Terminal,
+  Volume2,
   Wand2,
 } from 'lucide-react';
 import {
@@ -44,11 +46,13 @@ import type {
   PetSettingsCharacterOption,
   PetSettingsState,
   PetSleepPatch,
+  PetTtsPatch,
+  PetTtsVoice,
 } from './types/petBridge';
 
 type SettingsCategoryId = 'general' | 'models' | 'character' | 'workspace';
 type SaveSuccessKey = 'saved' | 'savedReset' | 'chatUpdated';
-type SaveErrorKey = 'language' | 'model' | 'sleep' | 'persona' | 'chatUi';
+type SaveErrorKey = 'language' | 'model' | 'sleep' | 'tts' | 'persona' | 'chatUi';
 
 interface SettingsCategoryItem {
   id: SettingsCategoryId;
@@ -61,6 +65,29 @@ const DEFAULT_PRESET_ID = 'friendly';
 const DEFAULT_MAX_CUSTOM_INSTRUCTION_LENGTH = 500;
 const DEFAULT_MAX_APPEARANCE_LENGTH = 300;
 const SLEEP_SLIDER_DEBOUNCE_MS = 180;
+const TTS_SLIDER_DEBOUNCE_MS = 160;
+const DEFAULT_TTS_ENABLED = false;
+const DEFAULT_TTS_SPEED = 1.0;
+const MIN_TTS_SPEED = 0.7;
+const MAX_TTS_SPEED = 1.5;
+const DEFAULT_TTS_VOLUME = 1.0;
+const MIN_TTS_VOLUME = 0.0;
+const MAX_TTS_VOLUME = 1.0;
+const DEFAULT_TTS_VOICE: PetTtsVoice = 'mio';
+
+function clampTtsSpeed(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TTS_SPEED;
+  return Math.round(Math.min(MAX_TTS_SPEED, Math.max(MIN_TTS_SPEED, value)) * 100) / 100;
+}
+
+function clampTtsVolume(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TTS_VOLUME;
+  return Math.round(Math.min(MAX_TTS_VOLUME, Math.max(MIN_TTS_VOLUME, value)) * 100) / 100;
+}
+
+function normalizeTtsVoiceOption(value: unknown): PetTtsVoice {
+  return value === 'yamato' ? 'yamato' : DEFAULT_TTS_VOICE;
+}
 
 function createInitialSettingsState(lang: PetResolvedLanguage): PetSettingsState {
   return {
@@ -70,6 +97,11 @@ function createInitialSettingsState(lang: PetResolvedLanguage): PetSettingsState
     sleep: {
       enabled: DEFAULT_SLEEP_ENABLED,
       drowsyStartSeconds: DEFAULT_SLEEP_DROWSY_START_SEC,
+    },
+    tts: {
+      enabled: DEFAULT_TTS_ENABLED,
+      speed: DEFAULT_TTS_SPEED,
+      volume: DEFAULT_TTS_VOLUME,
     },
     modelsStatus: 'idle',
     models: [],
@@ -140,12 +172,20 @@ export function PetSettingsApp() {
   } | null>(null);
   const [sleepDraftSeconds, setSleepDraftSeconds] = useState<number | null>(null);
   const [sleepInputText, setSleepInputText] = useState<string | null>(null);
+  const [ttsDraftSpeed, setTtsDraftSpeed] = useState<number | null>(null);
+  const [ttsDraftVolume, setTtsDraftVolume] = useState<number | null>(null);
+  const [ttsPreviewPending, setTtsPreviewPending] = useState(false);
 
   const saveFeedbackTimerRef = useRef<number | null>(null);
   const saveRequestSeqRef = useRef(0);
   const hasUserPickedCharacterRef = useRef(false);
   const sleepDebounceTimerRef = useRef<number | null>(null);
   const pendingSleepSecondsRef = useRef<number | null>(null);
+  const ttsSpeedDebounceRef = useRef<number | null>(null);
+  const pendingTtsSpeedRef = useRef<number | null>(null);
+  const ttsVolumeDebounceRef = useRef<number | null>(null);
+  const pendingTtsVolumeRef = useRef<number | null>(null);
+  const ttsPreviewTimerRef = useRef<number | null>(null);
 
   const languageSetting: PetLanguageSetting =
     settingsState.language === 'auto' ||
@@ -208,6 +248,8 @@ export function PetSettingsApp() {
         return t.saveErrorModel;
       case 'sleep':
         return t.saveErrorSleep;
+      case 'tts':
+        return t.saveErrorTts;
       case 'persona':
         return t.saveErrorPersona;
       case 'chatUi':
@@ -278,6 +320,15 @@ export function PetSettingsApp() {
       }
       if (sleepDebounceTimerRef.current !== null) {
         window.clearTimeout(sleepDebounceTimerRef.current);
+      }
+      if (ttsSpeedDebounceRef.current !== null) {
+        window.clearTimeout(ttsSpeedDebounceRef.current);
+      }
+      if (ttsVolumeDebounceRef.current !== null) {
+        window.clearTimeout(ttsVolumeDebounceRef.current);
+      }
+      if (ttsPreviewTimerRef.current !== null) {
+        window.clearTimeout(ttsPreviewTimerRef.current);
       }
     };
   }, []);
@@ -490,6 +541,7 @@ export function PetSettingsApp() {
     return {
       presetId: entry?.presetId || defaultPresetId,
       customInstruction: entry?.customInstruction ?? '',
+      voice: normalizeTtsVoiceOption(entry?.voice),
       hasAppearanceOverride,
       packDefaultAppearance,
       appearance: hasAppearanceOverride ? (entry?.appearance ?? '') : packDefaultAppearance,
@@ -563,6 +615,209 @@ export function PetSettingsApp() {
   );
   const displaySleepSeconds = sleepDraftSeconds ?? savedSleepSeconds;
   const displaySleepInputText = sleepInputText ?? String(displaySleepSeconds);
+
+  const ttsEnabled = settingsState.tts?.enabled ?? DEFAULT_TTS_ENABLED;
+  const savedTtsSpeed = clampTtsSpeed(settingsState.tts?.speed ?? DEFAULT_TTS_SPEED);
+  const savedTtsVolume = clampTtsVolume(settingsState.tts?.volume ?? DEFAULT_TTS_VOLUME);
+  const displayTtsSpeed = ttsDraftSpeed ?? savedTtsSpeed;
+  const displayTtsVolume = ttsDraftVolume ?? savedTtsVolume;
+
+  const clearPendingTtsDebounces = useCallback(() => {
+    if (ttsSpeedDebounceRef.current !== null) {
+      window.clearTimeout(ttsSpeedDebounceRef.current);
+      ttsSpeedDebounceRef.current = null;
+    }
+    if (ttsVolumeDebounceRef.current !== null) {
+      window.clearTimeout(ttsVolumeDebounceRef.current);
+      ttsVolumeDebounceRef.current = null;
+    }
+    pendingTtsSpeedRef.current = null;
+    pendingTtsVolumeRef.current = null;
+  }, []);
+
+  const saveTtsPatch = useCallback(
+    async (patch: PetTtsPatch) => {
+      const sanitizedPatch: PetTtsPatch = {};
+      if (typeof patch.enabled === 'boolean') {
+        sanitizedPatch.enabled = patch.enabled;
+      }
+      if (typeof patch.speed === 'number' && Number.isFinite(patch.speed)) {
+        sanitizedPatch.speed = clampTtsSpeed(patch.speed);
+      }
+      if (typeof patch.volume === 'number' && Number.isFinite(patch.volume)) {
+        sanitizedPatch.volume = clampTtsVolume(patch.volume);
+      }
+      if (
+        sanitizedPatch.enabled === undefined &&
+        sanitizedPatch.speed === undefined &&
+        sanitizedPatch.volume === undefined
+      ) {
+        return;
+      }
+
+      const api = window.petSettingsAPI;
+      if (!api || typeof api.setTts !== 'function') {
+        setSettingsState((prev) => ({
+          ...prev,
+          tts: {
+            enabled: sanitizedPatch.enabled ?? prev.tts?.enabled ?? DEFAULT_TTS_ENABLED,
+            speed: sanitizedPatch.speed ?? prev.tts?.speed ?? DEFAULT_TTS_SPEED,
+            volume: sanitizedPatch.volume ?? prev.tts?.volume ?? DEFAULT_TTS_VOLUME,
+          },
+        }));
+        setTtsDraftSpeed(null);
+        setTtsDraftVolume(null);
+        return;
+      }
+
+      const seq = ++saveRequestSeqRef.current;
+      if (saveFeedbackTimerRef.current !== null) {
+        window.clearTimeout(saveFeedbackTimerRef.current);
+        saveFeedbackTimerRef.current = null;
+      }
+      setSaveFeedback('saving');
+      setSaveErrorState(null);
+      setSettingsState((prev) => ({
+        ...prev,
+        tts: {
+          enabled: sanitizedPatch.enabled ?? prev.tts?.enabled ?? DEFAULT_TTS_ENABLED,
+          speed: sanitizedPatch.speed ?? prev.tts?.speed ?? DEFAULT_TTS_SPEED,
+          volume: sanitizedPatch.volume ?? prev.tts?.volume ?? DEFAULT_TTS_VOLUME,
+        },
+      }));
+
+      try {
+        const res = await api.setTts(sanitizedPatch);
+        if (seq !== saveRequestSeqRef.current) return;
+        if (res?.state) {
+          setSettingsState(res.state);
+        }
+        if (pendingTtsSpeedRef.current === null) {
+          setTtsDraftSpeed(null);
+        }
+        if (pendingTtsVolumeRef.current === null) {
+          setTtsDraftVolume(null);
+        }
+        if (res?.ok) {
+          setSaveSuccessKey('saved');
+          setSaveFeedback('saved');
+          scheduleClearFeedback();
+        } else {
+          setSaveFeedback('error');
+          setSaveErrorState({ key: 'tts', message: res?.error });
+        }
+      } catch (err) {
+        if (seq !== saveRequestSeqRef.current) return;
+        if (pendingTtsSpeedRef.current === null) {
+          setTtsDraftSpeed(null);
+        }
+        if (pendingTtsVolumeRef.current === null) {
+          setTtsDraftVolume(null);
+        }
+        setSaveFeedback('error');
+        setSaveErrorState({
+          key: 'tts',
+          message: err instanceof Error ? err.message : undefined,
+        });
+      }
+    },
+    [scheduleClearFeedback]
+  );
+
+  const handleToggleTtsEnabled = useCallback(() => {
+    const nextEnabled = !ttsEnabled;
+    const pendingSpeed = pendingTtsSpeedRef.current;
+    const pendingVolume = pendingTtsVolumeRef.current;
+    clearPendingTtsDebounces();
+    const patch: PetTtsPatch = {
+      enabled: nextEnabled,
+      ...(pendingSpeed !== null ? { speed: pendingSpeed } : {}),
+      ...(pendingVolume !== null ? { volume: pendingVolume } : {}),
+    };
+    void saveTtsPatch(patch);
+  }, [clearPendingTtsDebounces, saveTtsPatch, ttsEnabled]);
+
+  const flushPendingTtsSpeed = useCallback(() => {
+    const pending = pendingTtsSpeedRef.current;
+    if (pending === null) return;
+    if (ttsSpeedDebounceRef.current !== null) {
+      window.clearTimeout(ttsSpeedDebounceRef.current);
+      ttsSpeedDebounceRef.current = null;
+    }
+    pendingTtsSpeedRef.current = null;
+    if (pending === savedTtsSpeed && saveFeedback !== 'error') {
+      setTtsDraftSpeed(null);
+      return;
+    }
+    void saveTtsPatch({ speed: pending });
+  }, [saveFeedback, saveTtsPatch, savedTtsSpeed]);
+
+  const handleTtsSpeedSliderChange = useCallback(
+    (rawValue: string) => {
+      const clamped = clampTtsSpeed(Number(rawValue));
+      setTtsDraftSpeed(clamped);
+      pendingTtsSpeedRef.current = clamped;
+      if (ttsSpeedDebounceRef.current !== null) {
+        window.clearTimeout(ttsSpeedDebounceRef.current);
+      }
+      ttsSpeedDebounceRef.current = window.setTimeout(() => {
+        ttsSpeedDebounceRef.current = null;
+        const target = pendingTtsSpeedRef.current;
+        pendingTtsSpeedRef.current = null;
+        if (target === null) return;
+        void saveTtsPatch({ speed: target });
+      }, TTS_SLIDER_DEBOUNCE_MS);
+    },
+    [saveTtsPatch]
+  );
+
+  const handleResetTtsSpeed = useCallback(() => {
+    if (ttsSpeedDebounceRef.current !== null) {
+      window.clearTimeout(ttsSpeedDebounceRef.current);
+      ttsSpeedDebounceRef.current = null;
+    }
+    pendingTtsSpeedRef.current = null;
+    if (savedTtsSpeed === DEFAULT_TTS_SPEED && saveFeedback !== 'error') {
+      setTtsDraftSpeed(null);
+      return;
+    }
+    setTtsDraftSpeed(DEFAULT_TTS_SPEED);
+    void saveTtsPatch({ speed: DEFAULT_TTS_SPEED });
+  }, [saveFeedback, saveTtsPatch, savedTtsSpeed]);
+
+  const flushPendingTtsVolume = useCallback(() => {
+    const pending = pendingTtsVolumeRef.current;
+    if (pending === null) return;
+    if (ttsVolumeDebounceRef.current !== null) {
+      window.clearTimeout(ttsVolumeDebounceRef.current);
+      ttsVolumeDebounceRef.current = null;
+    }
+    pendingTtsVolumeRef.current = null;
+    if (pending === savedTtsVolume && saveFeedback !== 'error') {
+      setTtsDraftVolume(null);
+      return;
+    }
+    void saveTtsPatch({ volume: pending });
+  }, [saveFeedback, saveTtsPatch, savedTtsVolume]);
+
+  const handleTtsVolumeSliderChange = useCallback(
+    (rawValue: string) => {
+      const clamped = clampTtsVolume(Number(rawValue) / 100);
+      setTtsDraftVolume(clamped);
+      pendingTtsVolumeRef.current = clamped;
+      if (ttsVolumeDebounceRef.current !== null) {
+        window.clearTimeout(ttsVolumeDebounceRef.current);
+      }
+      ttsVolumeDebounceRef.current = window.setTimeout(() => {
+        ttsVolumeDebounceRef.current = null;
+        const target = pendingTtsVolumeRef.current;
+        pendingTtsVolumeRef.current = null;
+        if (target === null) return;
+        void saveTtsPatch({ volume: target });
+      }, TTS_SLIDER_DEBOUNCE_MS);
+    },
+    [saveTtsPatch]
+  );
 
   const clearPendingSleepDebounce = useCallback(() => {
     if (sleepDebounceTimerRef.current !== null) {
@@ -757,6 +1012,7 @@ export function PetSettingsApp() {
               patch.customInstruction !== undefined
                 ? normalizeInstructionForCompare(patch.customInstruction, maxInstructionLength)
                 : prevEntry?.customInstruction ?? '',
+            voice: normalizeTtsVoiceOption(patch.voice ?? prevEntry?.voice),
             ...(typeof prevEntry?.appearance === 'string'
               ? { appearance: prevEntry.appearance }
               : {}),
@@ -854,6 +1110,38 @@ export function PetSettingsApp() {
     },
     [effectiveCharacterId, handleSavePersona, savedPersona.presetId]
   );
+
+  const handleSelectVoice = useCallback(
+    (rawVoice: string) => {
+      if (!effectiveCharacterId) return;
+      const nextVoice = normalizeTtsVoiceOption(rawVoice);
+      if (nextVoice === savedPersona.voice) return;
+      void handleSavePersona(effectiveCharacterId, { voice: nextVoice }, false);
+    },
+    [effectiveCharacterId, handleSavePersona, savedPersona.voice]
+  );
+
+  const handlePreviewVoice = useCallback(async () => {
+    const api = window.petSettingsAPI;
+    if (!api || typeof api.previewTts !== 'function') return;
+    setTtsPreviewPending(true);
+    if (ttsPreviewTimerRef.current !== null) {
+      window.clearTimeout(ttsPreviewTimerRef.current);
+    }
+    try {
+      await api.previewTts({
+        voice: savedPersona.voice,
+        speed: displayTtsSpeed,
+        volume: displayTtsVolume,
+        text: t.ttsPreviewSample,
+      });
+    } finally {
+      ttsPreviewTimerRef.current = window.setTimeout(() => {
+        ttsPreviewTimerRef.current = null;
+        setTtsPreviewPending(false);
+      }, 1200);
+    }
+  }, [displayTtsSpeed, displayTtsVolume, savedPersona.voice, t.ttsPreviewSample]);
 
   const handleInstructionChange = useCallback(
     (nextValue: string) => {
@@ -1536,6 +1824,186 @@ export function PetSettingsApp() {
                 </p>
               </div>
             </div>
+
+            {/* Local Japanese TTS Settings Card */}
+            <div
+              className="rounded-xl p-4 space-y-4"
+              style={{
+                backgroundColor: 'var(--md-sys-color-surface-container-lowest)',
+                border: '1px solid var(--md-sys-color-outline-variant)',
+                boxShadow: 'var(--hig-shadow-sm)',
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--md-sys-color-secondary-container)',
+                    color: 'var(--md-sys-color-on-secondary-container)',
+                  }}
+                >
+                  <Volume2 className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-[13.5px] font-semibold leading-snug">{t.ttsCardTitle}</h3>
+                  <p
+                    className="text-[11.5px] mt-0.5"
+                    style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                  >
+                    {t.ttsCardDesc}
+                  </p>
+                </div>
+              </div>
+
+              {/* TTS Toggle Switch Row */}
+              <div
+                className="pt-3 flex items-center justify-between gap-4"
+                style={{ borderTop: '1px solid var(--md-sys-color-outline-variant)' }}
+              >
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold leading-snug">{t.ttsToggleTitle}</p>
+                  <p
+                    className="text-[11.5px] mt-0.5 leading-relaxed"
+                    style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                  >
+                    {t.ttsToggleDesc}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ttsEnabled}
+                  aria-label={t.ttsToggleTitle}
+                  onClick={handleToggleTtsEnabled}
+                  className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: ttsEnabled
+                      ? 'var(--md-sys-color-primary)'
+                      : 'var(--md-sys-color-surface-container-highest)',
+                    border: ttsEnabled
+                      ? '1px solid var(--md-sys-color-primary)'
+                      : '1px solid var(--md-sys-color-outline-variant)',
+                  }}
+                >
+                  <span
+                    className="inline-block h-4 w-4 rounded-full transition-transform"
+                    style={{
+                      backgroundColor: ttsEnabled
+                        ? 'var(--md-sys-color-on-primary)'
+                        : 'var(--md-sys-color-on-surface-variant)',
+                      transform: ttsEnabled ? 'translateX(22px)' : 'translateX(3px)',
+                    }}
+                  />
+                </button>
+              </div>
+
+              {/* Speed & Volume Sliders */}
+              <div
+                aria-disabled={!ttsEnabled}
+                className={`pt-3 space-y-3.5 transition-opacity ${ttsEnabled ? '' : 'opacity-50'}`}
+                style={{ borderTop: '1px solid var(--md-sys-color-outline-variant)' }}
+              >
+                {/* Speed Slider */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label htmlFor="pet-tts-speed-slider" className="text-[13px] font-semibold">
+                      {t.ttsSpeedLabel}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {displayTtsSpeed !== DEFAULT_TTS_SPEED && (
+                        <button
+                          type="button"
+                          disabled={!ttsEnabled}
+                          onClick={handleResetTtsSpeed}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer disabled:cursor-default"
+                          style={{
+                            backgroundColor: 'var(--md-sys-color-surface-container)',
+                            border: '1px solid var(--md-sys-color-outline-variant)',
+                            color: 'var(--md-sys-color-on-surface)',
+                          }}
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>{t.ttsSpeedResetButton}</span>
+                        </button>
+                      )}
+                      <span className="text-[12px] font-mono-num font-semibold w-12 text-right">
+                        {displayTtsSpeed.toFixed(2)}x
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    id="pet-tts-speed-slider"
+                    type="range"
+                    aria-label={t.ttsSpeedLabel}
+                    min={MIN_TTS_SPEED}
+                    max={MAX_TTS_SPEED}
+                    step={0.05}
+                    value={displayTtsSpeed}
+                    disabled={!ttsEnabled}
+                    onChange={(e) => handleTtsSpeedSliderChange(e.target.value)}
+                    onPointerUp={flushPendingTtsSpeed}
+                    onMouseUp={flushPendingTtsSpeed}
+                    onTouchEnd={flushPendingTtsSpeed}
+                    onKeyUp={flushPendingTtsSpeed}
+                    onBlur={flushPendingTtsSpeed}
+                    className="studio-slider disabled:cursor-default"
+                  />
+                  <div
+                    className="flex items-center justify-between text-[10.5px] font-mono-num"
+                    style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                  >
+                    <span>{MIN_TTS_SPEED.toFixed(1)}x</span>
+                    <span>1.0x</span>
+                    <span>{MAX_TTS_SPEED.toFixed(1)}x</span>
+                  </div>
+                </div>
+
+                {/* Volume Slider */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="pet-tts-volume-slider" className="text-[13px] font-semibold">
+                      {t.ttsVolumeLabel}
+                    </label>
+                    <span className="text-[12px] font-mono-num font-semibold w-12 text-right">
+                      {Math.round(displayTtsVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="pet-tts-volume-slider"
+                    type="range"
+                    aria-label={t.ttsVolumeLabel}
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={Math.round(displayTtsVolume * 100)}
+                    disabled={!ttsEnabled}
+                    onChange={(e) => handleTtsVolumeSliderChange(e.target.value)}
+                    onPointerUp={flushPendingTtsVolume}
+                    onMouseUp={flushPendingTtsVolume}
+                    onTouchEnd={flushPendingTtsVolume}
+                    onKeyUp={flushPendingTtsVolume}
+                    onBlur={flushPendingTtsVolume}
+                    className="studio-slider disabled:cursor-default"
+                  />
+                  <div
+                    className="flex items-center justify-between text-[10.5px] font-mono-num"
+                    style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                  >
+                    <span>0%</span>
+                    <span>50%</span>
+                    <span>100%</span>
+                  </div>
+                </div>
+
+                <p
+                  className="text-[11px] leading-relaxed"
+                  style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                >
+                  {t.ttsJapaneseOnlyNote}
+                </p>
+              </div>
+            </div>
           </section>
         ) : activeCategory === 'models' ? (
           <section
@@ -2063,6 +2531,70 @@ export function PetSettingsApp() {
                       </p>
                     </div>
                   )}
+                </div>
+
+                {/* Per-Character TTS Voice Card */}
+                <div
+                  className="rounded-xl p-4 space-y-3"
+                  style={{
+                    backgroundColor: 'var(--md-sys-color-surface-container-lowest)',
+                    border: '1px solid var(--md-sys-color-outline-variant)',
+                    boxShadow: 'var(--hig-shadow-sm)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label
+                        htmlFor="pet-persona-voice-select"
+                        className="text-[13px] font-semibold block"
+                      >
+                        {t.ttsVoiceLabel}
+                      </label>
+                      <p
+                        className="text-[11.5px] mt-0.5"
+                        style={{ color: 'var(--md-sys-color-on-surface-variant)' }}
+                      >
+                        {t.ttsVoiceDesc}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <select
+                      id="pet-persona-voice-select"
+                      value={savedPersona.voice}
+                      disabled={saveFeedback === 'saving'}
+                      onChange={(e) => handleSelectVoice(e.target.value)}
+                      className="flex-1 min-w-0 h-9 px-3 rounded-lg text-[13px] font-medium outline-none cursor-pointer disabled:opacity-55"
+                      style={{
+                        backgroundColor: 'var(--md-sys-color-surface-container-low)',
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                        color: 'var(--md-sys-color-on-surface)',
+                      }}
+                    >
+                      <option value="mio">{t.ttsVoiceMioLabel}</option>
+                      <option value="yamato">{t.ttsVoiceYamatoLabel}</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewVoice()}
+                      disabled={ttsPreviewPending}
+                      className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-[12.5px] font-medium shrink-0 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-default"
+                      style={{
+                        backgroundColor: 'var(--md-sys-color-secondary-container)',
+                        color: 'var(--md-sys-color-on-secondary-container)',
+                        border: '1px solid var(--md-sys-color-outline-variant)',
+                      }}
+                    >
+                      {ttsPreviewPending ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      <span>{ttsPreviewPending ? t.ttsPreviewPlaying : t.ttsPreviewButton}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Character Appearance Card */}

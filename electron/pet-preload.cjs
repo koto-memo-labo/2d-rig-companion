@@ -53,6 +53,9 @@ contextBridge.exposeInMainWorld('petAPI', {
   syncTrayState(payload) {
     ipcRenderer.send('pet:sync-tray', payload);
   },
+  syncTtsSpeaking(speaking) {
+    ipcRenderer.send('pet:tts-speaking', Boolean(speaking));
+  },
   openChat() {
     ipcRenderer.send('pet:open-chat');
   },

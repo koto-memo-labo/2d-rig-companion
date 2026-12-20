@@ -80,12 +80,14 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
     'generateAppearance',
     'getState',
     'onStateUpdated',
+    'previewTts',
     'refreshModels',
     'setLanguage',
     'setModel',
     'setPersona',
     'setShowEmotionBadge',
     'setSleep',
+    'setTts',
   ]);
 
   await api.getState();
@@ -99,6 +101,7 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
     presetId: 'tsundere',
     customInstruction: '語尾は短めでお願いします',
     appearance: '- 髪型・髪色：黒髪ロング',
+    voice: 'yamato',
     unexpectedField: 'should-be-dropped',
   });
   await api.setPersona('avatar-a', { appearance: null });
@@ -114,6 +117,22 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
   });
   await api.setSleep({ enabled: 'yes', drowsyStartSeconds: NaN });
   await api.setSleep(null);
+  await api.setTts({
+    enabled: true,
+    speed: 1.15,
+    volume: 0.8,
+    unexpectedField: 'should-be-dropped',
+  });
+  await api.setTts({ enabled: 'yes', speed: NaN, volume: Infinity });
+  await api.setTts(null);
+  await api.previewTts({
+    voice: 'yamato',
+    speed: 1.1,
+    volume: 0.75,
+    text: 'テストです。',
+    extra: 'drop',
+  });
+  await api.previewTts(null);
   await api.refreshModels();
 
   assert.deepEqual(harness.invokes, [
@@ -132,6 +151,7 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
           presetId: 'tsundere',
           customInstruction: '語尾は短めでお願いします',
           appearance: '- 髪型・髪色：黒髪ロング',
+          voice: 'yamato',
         },
       ],
     },
@@ -150,6 +170,17 @@ test('pet-settings-preload.cjs exposes only minimal petSettingsAPI and routes IP
     },
     { channel: 'pet-settings:set-sleep', args: [{}] },
     { channel: 'pet-settings:set-sleep', args: [{}] },
+    {
+      channel: 'pet-settings:set-tts',
+      args: [{ enabled: true, speed: 1.15, volume: 0.8 }],
+    },
+    { channel: 'pet-settings:set-tts', args: [{}] },
+    { channel: 'pet-settings:set-tts', args: [{}] },
+    {
+      channel: 'pet-settings:preview-tts',
+      args: [{ voice: 'yamato', speed: 1.1, volume: 0.75, text: 'テストです。' }],
+    },
+    { channel: 'pet-settings:preview-tts', args: [{}] },
     { channel: 'pet-settings:refresh-models', args: [] },
   ]);
 
@@ -558,7 +589,13 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
   MockBrowserWindow.getFocusedWindow = () => null;
 
   const mockApp = new EventEmitter();
+  const commandLineSwitches = [];
   mockApp.name = '2D Rig Companion';
+  mockApp.commandLine = {
+    appendSwitch(name, value) {
+      commandLineSwitches.push([name, value]);
+    },
+  };
   mockApp.dock = { hide() {} };
   mockApp.getLocale = () => mockOsLocale;
   mockApp.requestSingleInstanceLock = () => true;
@@ -1010,12 +1047,19 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
 
     // 5. Sleep settings IPC: sender verification, persistence, and immediate pet:main-action delivery
     const petEvent = { sender: petWin.webContents };
+    assert.ok(
+      commandLineSwitches.some(
+        ([k, v]) => k === 'autoplay-policy' && v === 'no-user-gesture-required'
+      )
+    );
     assert.equal(ipcHandlers.get('pet:get-settings')(chatEvent), null);
     assert.equal(ipcHandlers.get('pet:get-settings')(settingsEvent), null);
     assert.deepEqual(ipcHandlers.get('pet:get-settings')(petEvent), {
       language: 'auto',
       resolvedLanguage: 'ja',
       sleep: { enabled: true, drowsyStartSeconds: 22 },
+      tts: { enabled: false, speed: 1.0, volume: 1.0 },
+      personaVoices: { 'beta-pack': 'mio' },
     });
 
     // Unauthorized sender and invalid/empty patches are rejected
@@ -1057,18 +1101,21 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
       },
     ]);
 
-    // Subsequent pet:get-settings and persisted JSON file reflect normalized v4 settings
+    // Subsequent pet:get-settings and persisted JSON file reflect normalized v5 settings
     assert.deepEqual(ipcHandlers.get('pet:get-settings')(petEvent), {
       language: 'auto',
       resolvedLanguage: 'ja',
       sleep: { enabled: false, drowsyStartSeconds: 45 },
+      tts: { enabled: false, speed: 1.0, volume: 1.0 },
+      personaVoices: { 'beta-pack': 'mio' },
     });
     const savedOnDisk = JSON.parse(
       fs.readFileSync(path.join(tmpDir, 'pet-settings.json'), 'utf8')
     );
-    assert.equal(savedOnDisk.schemaVersion, 4);
+    assert.equal(savedOnDisk.schemaVersion, 5);
     assert.equal(savedOnDisk.language, 'auto');
     assert.deepEqual(savedOnDisk.sleep, { enabled: false, drowsyStartSeconds: 45 });
+    assert.deepEqual(savedOnDisk.tts, { enabled: false, speed: 1.0, volume: 1.0 });
 
     // Partial update preserves existing enabled=false and clamps out-of-range seconds
     petMainActions.length = 0;
@@ -1229,7 +1276,107 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
       language: 'auto',
       resolvedLanguage: 'ja',
       sleep: { enabled: false, drowsyStartSeconds: 10 },
+      tts: { enabled: false, speed: 1.0, volume: 1.0 },
+      personaVoices: { 'beta-pack': 'mio' },
     });
+
+    // 7. TTS settings, voice-only persona update (must NOT reset conversation), preview, and cancel-while-idle
+    assert.deepEqual(
+      ipcHandlers.get('pet-settings:set-tts')(chatEvent, { enabled: true }),
+      { ok: false, error: 'Unauthorized sender' }
+    );
+    assert.deepEqual(ipcHandlers.get('pet-settings:set-tts')(settingsEvent, {}), {
+      ok: false,
+      error: 'Empty tts patch',
+    });
+
+    petMainActions.length = 0;
+    const ttsUpdateRes = ipcHandlers.get('pet-settings:set-tts')(settingsEvent, {
+      enabled: true,
+      speed: 1.65,
+      volume: 0.75,
+    });
+    assert.equal(ttsUpdateRes.ok, true);
+    assert.deepEqual(ttsUpdateRes.state.tts, { enabled: true, speed: 1.5, volume: 0.75 });
+    assert.deepEqual(petMainActions, [
+      {
+        type: 'tts-settings-changed',
+        tts: { enabled: true, speed: 1.5, volume: 0.75 },
+      },
+    ]);
+
+    // Changing ONLY voice on alpha-pack must NOT reset alpha-pack's active conversation or chat history
+    const preVoiceChatState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(preVoiceChatState.messages.length, 4);
+    assert.equal(preVoiceChatState.hasConversation, true);
+    assert.equal(conversationIds.get('alpha-pack'), 'conv-keep-lang-1');
+
+    // Invalid voice is rejected
+    assert.deepEqual(
+      ipcHandlers.get('pet-settings:set-persona')(settingsEvent, 'alpha-pack', {
+        voice: 'invalid-voice',
+      }),
+      { ok: false, error: 'Invalid voice' }
+    );
+
+    petMainActions.length = 0;
+    const voiceOnlyRes = ipcHandlers.get('pet-settings:set-persona')(
+      settingsEvent,
+      'alpha-pack',
+      { voice: 'yamato' }
+    );
+    assert.equal(voiceOnlyRes.ok, true);
+    assert.equal(voiceOnlyRes.conversationReset, false);
+    assert.equal(voiceOnlyRes.state.personas['alpha-pack'].voice, 'yamato');
+    assert.deepEqual(petMainActions, [
+      { type: 'tts-voice-changed', characterId: 'alpha-pack', voice: 'yamato' },
+    ]);
+    // Verify conversation_id and messages are completely preserved
+    const postVoiceChatState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(postVoiceChatState.messages.length, 4);
+    assert.equal(postVoiceChatState.hasConversation, true);
+    assert.equal(conversationIds.get('alpha-pack'), 'conv-keep-lang-1');
+
+    // Preview TTS forwards tts-preview main action to pet window
+    petMainActions.length = 0;
+    const previewRes = ipcHandlers.get('pet-settings:preview-tts')(settingsEvent, {
+      voice: 'yamato',
+      speed: 1.1,
+      volume: 0.6,
+      text: 'テスト読み上げです。',
+    });
+    assert.equal(previewRes.ok, true);
+    assert.deepEqual(petMainActions, [
+      {
+        type: 'tts-preview',
+        voice: 'yamato',
+        speed: 1.1,
+        volume: 0.6,
+        text: 'テスト読み上げです。',
+      },
+    ]);
+
+    // pet:tts-speaking syncs isTtsSpeaking to chat window, and pet-chat:cancel stops TTS even when not busy
+    ipcListeners.get('pet:tts-speaking')(petEvent, true);
+    assert.equal(ipcHandlers.get('pet-chat:get-state')(chatEvent).isTtsSpeaking, true);
+
+    petMainActions.length = 0;
+    petActivities.length = 0;
+    const cancelWhileSpeakingRes = ipcHandlers.get('pet-chat:cancel')(chatEvent);
+    assert.equal(cancelWhileSpeakingRes.ok, true);
+    assert.equal(cancelWhileSpeakingRes.cancelled, true);
+    assert.equal(ipcHandlers.get('pet-chat:get-state')(chatEvent).isTtsSpeaking, false);
+    assert.ok(petMainActions.some((a) => a.type === 'tts-stop'));
+    assert.ok(petActivities.some((a) => a.phase === 'idle'));
+
+    // Hiding pet window also emits tts-stop
+    petMainActions.length = 0;
+    ipcListeners.get('pet:set-visible')(petEvent, false);
+    assert.ok(petMainActions.some((a) => a.type === 'tts-stop'));
+    ipcListeners.get('pet:set-visible')(petEvent, true);
+
+    // Turn TTS back off cleanly before subsequent appearance tests
+    ipcHandlers.get('pet-settings:set-tts')(settingsEvent, { enabled: false, speed: 1.0, volume: 1.0 });
     if (process.platform === 'darwin') {
       assert.ok(appMenus.length >= 3);
     }
@@ -1857,7 +2004,13 @@ test('pet-main.cjs synchronizes chat-focus-changed across open paths, close/blur
   MockBrowserWindow.getFocusedWindow = () => createdWindows.find((w) => w._focused) || null;
 
   const mockApp = new EventEmitter();
+  const commandLineSwitches = [];
   mockApp.name = '2D Rig Companion';
+  mockApp.commandLine = {
+    appendSwitch(name, value) {
+      commandLineSwitches.push([name, value]);
+    },
+  };
   mockApp.dock = { hide() {} };
   mockApp.getLocale = () => 'ja-JP';
   mockApp.requestSingleInstanceLock = () => true;
@@ -2189,7 +2342,13 @@ test('pet-main.cjs routes pet-chat:typing to pet:global-input with sender, nodOn
   MockBrowserWindow.getFocusedWindow = () => createdWindows.find((w) => w._focused) || null;
 
   const mockApp = new EventEmitter();
+  const commandLineSwitches = [];
   mockApp.name = '2D Rig Companion';
+  mockApp.commandLine = {
+    appendSwitch(name, value) {
+      commandLineSwitches.push([name, value]);
+    },
+  };
   mockApp.dock = { hide() {} };
   mockApp.getLocale = () => 'ja-JP';
   mockApp.requestSingleInstanceLock = () => true;

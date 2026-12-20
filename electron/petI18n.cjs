@@ -49,6 +49,7 @@ const MAIN_MESSAGES = Object.freeze({
     appearanceImageFilterName: '画像ファイル',
     errorAppearanceEmpty: '画像から容姿テキストを生成できませんでした。もう一度お試しください。',
     errorAppearanceImageNotFound: '選択された画像ファイルが見つかりませんでした。',
+    ttsPreviewSample: 'こんにちは！音声のテストです。',
   }),
   en: Object.freeze({
     defaultCharacterName: 'Desktop Pet',
@@ -88,6 +89,7 @@ const MAIN_MESSAGES = Object.freeze({
     appearanceImageFilterName: 'Image Files',
     errorAppearanceEmpty: 'Could not generate an appearance summary from the image. Please try again.',
     errorAppearanceImageNotFound: 'The selected image file could not be found.',
+    ttsPreviewSample: 'こんにちは！音声のテストです。',
   }),
 });
 

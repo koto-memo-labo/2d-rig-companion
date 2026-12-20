@@ -7,6 +7,12 @@ import { petBridgePlugin } from '../server/petBridgePlugin';
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), vtsIphoneBridgePlugin(), petBridgePlugin()],
+  optimizeDeps: {
+    exclude: ['chibi-runtime'],
+  },
+  worker: {
+    format: 'es',
+  },
   server: {
     port: 5173,
     host: true,

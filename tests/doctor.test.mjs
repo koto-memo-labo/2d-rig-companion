@@ -30,6 +30,7 @@ const EXPECTED_CHECK_IDS = [
   'dist',
   'character-packs',
   'mediapipe',
+  'tts-models',
   'qa-browser',
   'agy-cli',
   'macos-build-tools',
@@ -45,6 +46,7 @@ function createTempRepo({
   arch = 'arm64',
   withDist = true,
   withMediapipe = true,
+  withTtsModels = true,
   withIcons = true,
   withKoffi = true,
   packs = [],
@@ -100,6 +102,16 @@ function createTempRepo({
     fs.mkdirSync(wasmDir, { recursive: true });
     fs.writeFileSync(path.join(root, 'public', 'mediapipe', 'face_landmarker.task'), 'model');
     fs.writeFileSync(path.join(wasmDir, 'vision_wasm_internal.wasm'), 'wasm');
+  }
+
+  if (withTtsModels) {
+    const ttsDir = path.join(root, 'public', 'tts', 'chibi-tts', 'chibi-runtime');
+    const yomiDir = path.join(root, 'public', 'tts', 'chibi-yomi', 'chibi-runtime');
+    fs.mkdirSync(ttsDir, { recursive: true });
+    fs.mkdirSync(yomiDir, { recursive: true });
+    fs.writeFileSync(path.join(ttsDir, 'chibi-tts-int4.gguf'), 'gguf');
+    fs.writeFileSync(path.join(yomiDir, 'chibi-yomi-int4.gguf'), 'gguf');
+    fs.writeFileSync(path.join(root, 'public', 'tts', 'chibi-yomi', 'words.tsv'), 'test\tテスト\n');
   }
 
   if (withIcons) {
@@ -356,7 +368,7 @@ test('resolveDoctorLang ignores non-language env tokens and falls back to macOS 
   );
 });
 
-test('runDoctor reports healthy 0-pack macOS setup with exitCode 0 and all 12 checks', async () => {
+test('runDoctor reports healthy 0-pack macOS setup with exitCode 0 and all 13 checks', async () => {
   const repoRoot = createTempRepo({ platform: 'darwin', arch: 'arm64' });
   try {
     const vfs = createFakeMacToolsFs(repoRoot);
@@ -384,7 +396,7 @@ test('runDoctor reports healthy 0-pack macOS setup with exitCode 0 and all 12 ch
     assert.equal(report.summary.fail, 0);
     assert.equal(report.summary.warn, 0);
     assert.equal(report.summary.info, 3); // character-packs (0), agy-cli (optional), macos-permissions (INFO)
-    assert.equal(report.summary.ok, 9);
+    assert.equal(report.summary.ok, 10);
 
     const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
     assert.equal(byId['character-packs'].status, 'INFO');
@@ -445,6 +457,7 @@ test('runDoctor treats Node 22.12, incomplete Electron, missing koffi, and missi
     withKoffi: false,
     withDist: false,
     withMediapipe: false,
+    withTtsModels: false,
   });
   try {
     const vfs = createFakeMacToolsFs(repoRoot, {
@@ -476,6 +489,7 @@ test('runDoctor treats Node 22.12, incomplete Electron, missing koffi, and missi
     assert.match(byId.electron.fix, /install\.js/);
     assert.equal(byId.dist.status, 'WARN');
     assert.equal(byId.mediapipe.status, 'WARN');
+    assert.equal(byId['tts-models'].status, 'WARN');
     assert.equal(byId['qa-browser'].status, 'WARN');
     assert.equal(byId['agy-cli'].status, 'WARN');
     assert.equal(byId['macos-koffi'].status, 'WARN');

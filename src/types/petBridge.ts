@@ -112,10 +112,33 @@ export interface PetSleepPatch {
   drowsyStartSeconds?: number;
 }
 
+export type PetTtsVoice = 'mio' | 'yamato';
+
+export interface PetTtsSettings {
+  enabled: boolean;
+  speed: number;
+  volume: number;
+}
+
+export interface PetTtsPatch {
+  enabled?: boolean;
+  speed?: number;
+  volume?: number;
+}
+
+export interface PetTtsPreviewOptions {
+  voice?: PetTtsVoice;
+  speed?: number;
+  volume?: number;
+  text?: string;
+}
+
 export interface PetRuntimeSettings {
   language?: PetLanguageSetting;
   resolvedLanguage?: PetResolvedLanguage;
   sleep: PetSleepSettings;
+  tts?: PetTtsSettings;
+  personaVoices?: Record<string, PetTtsVoice>;
 }
 
 export type PetMainAction =
@@ -126,6 +149,16 @@ export type PetMainAction =
   | { type: 'lock-changed'; locked: boolean }
   | { type: 'nod-on-input-changed'; enabled: boolean }
   | { type: 'sleep-settings-changed'; sleep: PetSleepSettings }
+  | { type: 'tts-settings-changed'; tts: PetTtsSettings }
+  | { type: 'tts-voice-changed'; characterId: string; voice: PetTtsVoice }
+  | {
+      type: 'tts-preview';
+      voice: PetTtsVoice;
+      speed: number;
+      volume: number;
+      text: string;
+    }
+  | { type: 'tts-stop' }
   | { type: 'chat-focus-changed'; focused: boolean }
   | {
       type: 'language-changed';
@@ -144,6 +177,7 @@ export interface PetChatActivityEvent {
   emotion?: PetChatEmotion;
   intensity?: number | null;
   characterId?: string;
+  voice?: PetTtsVoice;
 }
 
 export type PetChatMessageRole = 'user' | 'assistant' | 'error';
@@ -164,6 +198,7 @@ export interface PetChatState {
   resolvedLanguage?: PetResolvedLanguage;
   messages: PetChatMessage[];
   isBusy: boolean;
+  isTtsSpeaking?: boolean;
   busyCharacterId?: string | null;
   busyCharacterName?: string | null;
   selectedModel: string | null;
@@ -217,12 +252,14 @@ export interface PetPersonaSetting {
   presetId: string;
   customInstruction: string;
   appearance?: string;
+  voice?: PetTtsVoice;
 }
 
 export interface PetPersonaPatch {
   presetId?: string;
   customInstruction?: string;
   appearance?: string | null;
+  voice?: PetTtsVoice;
 }
 
 export interface PetChatUiSettings {
@@ -240,6 +277,7 @@ export interface PetSettingsState {
   resolvedLanguage?: PetResolvedLanguage;
   selectedModel: string | null;
   sleep?: PetSleepSettings;
+  tts?: PetTtsSettings;
   modelsStatus: PetSettingsModelsStatus;
   models: PetSettingsModelItem[];
   modelsError: string | null;
@@ -282,6 +320,8 @@ export interface PetSettingsElectronAPI {
   generateAppearance: (characterId: string) => Promise<PetGenerateAppearanceResult>;
   setShowEmotionBadge: (enabled: boolean) => Promise<PetSettingsActionResult>;
   setSleep: (patch: PetSleepPatch) => Promise<PetSettingsActionResult>;
+  setTts: (patch: PetTtsPatch) => Promise<PetSettingsActionResult>;
+  previewTts: (options?: PetTtsPreviewOptions) => Promise<PetSettingsActionResult>;
   refreshModels: () => Promise<PetSettingsActionResult>;
   onStateUpdated: (cb: (state: PetSettingsState) => void) => () => void;
 }
@@ -301,6 +341,7 @@ export interface PetElectronAPI {
   showContextMenu: () => void;
   closePet: () => void;
   syncTrayState: (payload: PetTraySyncPayload) => void;
+  syncTtsSpeaking?: (speaking: boolean) => void;
   openChat: () => void;
   getSettings: () => Promise<PetRuntimeSettings | null>;
   onCursorTick: (cb: (tick: PetCursorTick) => void) => () => void;

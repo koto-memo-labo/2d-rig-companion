@@ -40,6 +40,8 @@ export interface PetTranslationDict {
   chatInputAria: string;
   chatStopTitle: string;
   chatStopLabel: string;
+  chatStopTtsTitle: string;
+  chatStopTtsAria: string;
   chatSendTitle: string;
   chatSendAria: string;
   emotionLabels: Record<PetChatEmotion, string>;
@@ -64,6 +66,7 @@ export interface PetTranslationDict {
   saveErrorLanguage: string;
   saveErrorModel: string;
   saveErrorSleep: string;
+  saveErrorTts: string;
   saveErrorPersona: string;
   saveErrorChatUi: string;
   generalPageDesc: string;
@@ -87,6 +90,21 @@ export interface PetTranslationDict {
   sleepSecondsUnit: string;
   sleepSecondsShort: string;
   sleepTimelineSummary: string;
+  ttsCardTitle: string;
+  ttsCardDesc: string;
+  ttsToggleTitle: string;
+  ttsToggleDesc: string;
+  ttsSpeedLabel: string;
+  ttsSpeedResetButton: string;
+  ttsVolumeLabel: string;
+  ttsJapaneseOnlyNote: string;
+  ttsVoiceLabel: string;
+  ttsVoiceDesc: string;
+  ttsVoiceMioLabel: string;
+  ttsVoiceYamatoLabel: string;
+  ttsPreviewButton: string;
+  ttsPreviewPlaying: string;
+  ttsPreviewSample: string;
   modelsPageDesc: string;
   modelsRefreshLoading: string;
   modelsRefreshButton: string;
@@ -181,6 +199,8 @@ const JA: PetTranslationDict = {
   chatInputAria: 'メッセージを入力',
   chatStopTitle: '停止（キャンセル）',
   chatStopLabel: '停止',
+  chatStopTtsTitle: '読み上げを停止',
+  chatStopTtsAria: '読み上げを停止',
   chatSendTitle: '送信 (Enter)',
   chatSendAria: '送信',
   emotionLabels: {
@@ -211,6 +231,7 @@ const JA: PetTranslationDict = {
   saveErrorLanguage: '表示言語の保存に失敗しました。',
   saveErrorModel: 'モデルの保存に失敗しました。',
   saveErrorSleep: '居眠り設定の保存に失敗しました。',
+  saveErrorTts: '音声読み上げ設定の保存に失敗しました。',
   saveErrorPersona: 'キャラクター設定の保存に失敗しました。',
   saveErrorChatUi: 'チャット表示設定の保存に失敗しました。',
   generalPageDesc: '表示言語や居眠りなど、デスクトップペットの基本的なふるまいを設定します。',
@@ -235,6 +256,22 @@ const JA: PetTranslationDict = {
   sleepSecondsUnit: '秒',
   sleepSecondsShort: '{seconds}秒',
   sleepTimelineSummary: 'うとうと開始: {drowsy}秒後 ／ 完全居眠り: {full}秒後',
+  ttsCardTitle: '音声読み上げ（日本語）',
+  ttsCardDesc: 'ローカルの chibi-tts モデルを使って、キャラクターの日本語の返答を音声で読み上げます。',
+  ttsToggleTitle: '返答を音声で読み上げる',
+  ttsToggleDesc: 'オフの間は音声モデルを読み込まず、メモリを消費しません。',
+  ttsSpeedLabel: '読み上げ速度',
+  ttsSpeedResetButton: '標準 (1.0x) に戻す',
+  ttsVolumeLabel: '音量',
+  ttsJapaneseOnlyNote:
+    '※ 日本語の文章のみローカル読み上げに対応しています。英語モードや日本語を含まない返答は通常の無音口パクで再生されます。',
+  ttsVoiceLabel: '読み上げボイス',
+  ttsVoiceDesc: 'このキャラクターの日本語読み上げに使う声を選択します（変更しても会話履歴はリセットされません）。',
+  ttsVoiceMioLabel: 'mio（女性・明るい）',
+  ttsVoiceYamatoLabel: 'yamato（男性・落ち着いた）',
+  ttsPreviewButton: '試聴',
+  ttsPreviewPlaying: '再生中...',
+  ttsPreviewSample: 'こんにちは！音声のテストです。',
   modelsPageDesc: 'Antigravity CLI（agy）の会話で使用するモデルを選択します。',
   modelsRefreshLoading: '取得中...',
   modelsRefreshButton: '一覧を再取得',
@@ -343,6 +380,8 @@ const EN: PetTranslationDict = {
   chatInputAria: 'Type a message',
   chatStopTitle: 'Stop (Cancel)',
   chatStopLabel: 'Stop',
+  chatStopTtsTitle: 'Stop voice playback',
+  chatStopTtsAria: 'Stop voice playback',
   chatSendTitle: 'Send (Enter)',
   chatSendAria: 'Send',
   emotionLabels: {
@@ -373,6 +412,7 @@ const EN: PetTranslationDict = {
   saveErrorLanguage: 'Failed to save display language.',
   saveErrorModel: 'Failed to save model.',
   saveErrorSleep: 'Failed to save sleep settings.',
+  saveErrorTts: 'Failed to save voice reading settings.',
   saveErrorPersona: 'Failed to save character settings.',
   saveErrorChatUi: 'Failed to save chat display settings.',
   generalPageDesc:
@@ -398,6 +438,22 @@ const EN: PetTranslationDict = {
   sleepSecondsUnit: 's',
   sleepSecondsShort: '{seconds}s',
   sleepTimelineSummary: 'Drowsy after {drowsy}s · Asleep after {full}s',
+  ttsCardTitle: 'Voice Reading (Japanese)',
+  ttsCardDesc: 'Speak Japanese character replies locally offline using the bundled chibi-tts model.',
+  ttsToggleTitle: 'Read replies aloud',
+  ttsToggleDesc: 'When turned off, the speech model is unloaded so it uses no extra memory.',
+  ttsSpeedLabel: 'Speech speed',
+  ttsSpeedResetButton: 'Reset (1.0x)',
+  ttsVolumeLabel: 'Volume',
+  ttsJapaneseOnlyNote:
+    'Note: Local TTS reads Japanese sentences only. English mode or non-Japanese replies automatically fall back to silent lip-sync.',
+  ttsVoiceLabel: 'TTS Voice',
+  ttsVoiceDesc: 'Choose the Japanese voice used for this character (changing voice keeps your conversation history).',
+  ttsVoiceMioLabel: 'mio (Female · Bright)',
+  ttsVoiceYamatoLabel: 'yamato (Male · Calm)',
+  ttsPreviewButton: 'Preview',
+  ttsPreviewPlaying: 'Playing...',
+  ttsPreviewSample: 'こんにちは！音声のテストです。',
   modelsPageDesc: 'Select the model used for Antigravity CLI (agy) conversations.',
   modelsRefreshLoading: 'Refreshing...',
   modelsRefreshButton: 'Refresh List',
