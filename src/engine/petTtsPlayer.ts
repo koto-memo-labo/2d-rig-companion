@@ -12,6 +12,7 @@ import {
   prepareTtsInput,
   type PetTtsVoice,
 } from './petTtsText';
+import { buildPhonemeVisemeTimeline, type PetTtsPhonemeTiming } from './petTtsTiming';
 import type { PetTtsWorkerRequest, PetTtsWorkerResponse } from './petTtsWorker';
 
 export interface PetTtsConfig {
@@ -25,6 +26,8 @@ export interface PetTtsSpeakOptions {
   speed?: number;
   volume?: number;
   language?: string | null;
+  emotion?: string;
+  intensity?: number | null;
   /** Ignore config.enabled and language gate (used by Settings voice preview). */
   isPreview?: boolean;
   /** Called if synthesis produces 0 playable chunks or fails before any audio plays. */
@@ -69,6 +72,7 @@ interface PendingChunk {
   sentence: string;
   samples: Float32Array;
   sampleRate: number;
+  timing?: PetTtsPhonemeTiming;
 }
 
 interface ScheduledChunk {
@@ -206,6 +210,9 @@ export class PetTtsPlayer {
       sentences: prepared.sentences,
       voice,
       speed,
+      emotion: options.emotion,
+      intensity: options.intensity,
+      isPreview,
     };
     worker.postMessage(req);
     return true;
@@ -434,6 +441,7 @@ export class PetTtsPlayer {
         sentence: msg.sentence,
         samples: msg.samples,
         sampleRate: msg.sampleRate,
+        timing: msg.timing,
       });
       void this.drainPendingChunks();
       return;
@@ -495,8 +503,13 @@ export class PetTtsPlayer {
         }
         if (chunk.gen !== this.activeSpeakGen) continue;
 
-        const rawTimeline = await buildVisemeTimeline(chunk.sentence, this.activeSpeakSpeed);
-        if (chunk.gen !== this.activeSpeakGen) continue;
+        let rawTimeline: VisemeTimeline | null = chunk.timing
+          ? buildPhonemeVisemeTimeline(chunk.timing)
+          : null;
+        if (!rawTimeline) {
+          rawTimeline = await buildVisemeTimeline(chunk.sentence, this.activeSpeakSpeed);
+          if (chunk.gen !== this.activeSpeakGen) continue;
+        }
 
         const sampleRate = chunk.sampleRate > 0 ? chunk.sampleRate : 24000;
         const audioBuffer = ctx.createBuffer(1, chunk.samples.length, sampleRate);

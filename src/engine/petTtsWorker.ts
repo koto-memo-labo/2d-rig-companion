@@ -1,13 +1,31 @@
 import { limitPeak, load, type Speaker } from 'chibi-runtime/tts';
+import { adjustTtsDurations, type PetTtsPhonemeTiming } from './petTtsTiming';
 
 export type PetTtsWorkerRequest =
   | { type: 'init'; baseUrl: string }
-  | { type: 'speak'; gen: number; sentences: string[]; voice: string; speed: number }
+  | {
+      type: 'speak';
+      gen: number;
+      sentences: string[];
+      voice: string;
+      speed: number;
+      emotion?: string;
+      intensity?: number | null;
+      isPreview?: boolean;
+    }
   | { type: 'cancel'; gen: number };
 
 export type PetTtsWorkerResponse =
   | { type: 'ready'; sampleRate: number; voices: string[] }
-  | { type: 'chunk'; gen: number; sentenceIndex: number; sentence: string; samples: Float32Array; sampleRate: number }
+  | {
+      type: 'chunk';
+      gen: number;
+      sentenceIndex: number;
+      sentence: string;
+      samples: Float32Array;
+      sampleRate: number;
+      timing?: PetTtsPhonemeTiming;
+    }
   | { type: 'done'; gen: number; spokenChunks: number }
   | { type: 'error'; gen?: number; message: string };
 
@@ -44,7 +62,7 @@ function ensureSpeaker(baseUrl: string): Promise<Speaker> {
 }
 
 async function handleSpeak(req: Extract<PetTtsWorkerRequest, { type: 'speak' }>): Promise<void> {
-  const { gen, sentences, voice, speed } = req;
+  const { gen, sentences, voice, speed, emotion, intensity, isPreview } = req;
   if (gen < activeGen) return;
 
   let speaker: Speaker;
@@ -94,10 +112,29 @@ async function handleSpeak(req: Extract<PetTtsWorkerRequest, { type: 'speak' }>)
 
       const utterance = utterances[uIdx];
       let rawSamples: Float32Array;
+      let capturedTiming: PetTtsPhonemeTiming | undefined;
       try {
         rawSamples = speaker.synthesize(utterance, {
           voice: chosenVoice,
           speed: clampedSpeed,
+          durations(timing) {
+            let adjusted: number[];
+            try {
+              adjusted = adjustTtsDurations(timing, {
+                emotion,
+                intensity,
+                isPreview,
+              });
+            } catch {
+              adjusted = timing.frames;
+            }
+            capturedTiming = {
+              symbols: timing.symbols,
+              frames: adjusted,
+              frameMs: speaker.frameMs,
+            };
+            return adjusted;
+          },
         });
       } catch (err) {
         if (gen === activeGen) {
@@ -130,6 +167,7 @@ async function handleSpeak(req: Extract<PetTtsWorkerRequest, { type: 'speak' }>)
           sentence,
           samples,
           sampleRate: speaker.sampleRate,
+          ...(capturedTiming ? { timing: capturedTiming } : {}),
         },
         [samples.buffer]
       );

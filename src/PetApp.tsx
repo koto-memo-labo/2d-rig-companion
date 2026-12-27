@@ -1020,6 +1020,8 @@ export function PetApp() {
           ttsPlayerRef.current?.speak(replyText, {
             voice,
             language: petLangRef.current,
+            emotion: evt.emotion,
+            intensity: evt.intensity ?? null,
             onFallback: () => {
               startChatLipSync(replyText);
             },
