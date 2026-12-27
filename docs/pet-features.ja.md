@@ -108,7 +108,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 
 ## 3. AI 会話機能（Antigravity CLI `agy` 連携）
 
-実装: [pet-main.cjs](../electron/pet-main.cjs), [petAgyClient.cjs](../electron/petAgyClient.cjs), [petPersonas.cjs](../electron/petPersonas.cjs), [PetChatApp.tsx](../src/PetChatApp.tsx), [PetApp.tsx](../src/PetApp.tsx), [viseme.ts](../src/engine/viseme.ts), [petTtsWorker.ts](../src/engine/petTtsWorker.ts), [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts), [petTtsText.ts](../src/engine/petTtsText.ts)
+実装: [pet-main.cjs](../electron/pet-main.cjs), [petAgyClient.cjs](../electron/petAgyClient.cjs), [petPersonas.cjs](../electron/petPersonas.cjs), [PetChatApp.tsx](../src/PetChatApp.tsx), [PetApp.tsx](../src/PetApp.tsx), [viseme.ts](../src/engine/viseme.ts), [petTtsWorker.ts](../src/engine/petTtsWorker.ts), [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts), [petTtsText.ts](../src/engine/petTtsText.ts), [petTtsTiming.ts](../src/engine/petTtsTiming.ts)
 
 ### 起動導線と会話 UI の操作
 
@@ -148,14 +148,15 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **`smug`** | ドヤ / Smug | 半目ニヤリ・左右非対称眉・首傾げ＆口角横引き・尻尾振り中・オート瞬き抑止 | `star`×2（`intensity >= 0.40`） |
 
 - **感情バッジ表示**: 設定「チャットに感情バッジを表示」（初期 OFF）を ON にすると、アシスタント発話ラベル横に解決言語の感情ピルを表示。
-- **ローカル日本語読み上げ（TTS / `chibi-tts`）**（[petTtsWorker.ts](../src/engine/petTtsWorker.ts) / [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts) / [petTtsText.ts](../src/engine/petTtsText.ts)）:
+- **ローカル日本語読み上げ（TTS / `chibi-tts`）**（[petTtsWorker.ts](../src/engine/petTtsWorker.ts) / [petTtsPlayer.ts](../src/engine/petTtsPlayer.ts) / [petTtsText.ts](../src/engine/petTtsText.ts) / [petTtsTiming.ts](../src/engine/petTtsTiming.ts)）:
   - **完全オフライン 24 kHz 合成**: `chibi-runtime`（WebAssembly / Web Worker）とローカル同梱の int4 モデル＆辞書（`public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`、`public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`、`public/tts/chibi-yomi/words.tsv`、Apache-2.0）を `{ base: <./tts 解決URL>, cache: false }` で読み込み、外部通信なしで日本語音声を合成。
   - **遅延ロード＆メモリ解放**: 設定 `tts.enabled === false`（既定）の間は Web Worker を起動せず、有効かつ初回日本語発話（または設定の試聴ボタン押下）時にのみロード。設定で OFF に戻した際、OFF 状態での試聴完了時、およびアプリ終了時は `worker.terminate()` で WASM メモリを即時解放。
   - **テキスト前処理＆日本語判定**: コードブロック（```` ```...``` ```` / `~~~...~~~`）・画像記法・URL・Markdown 記号（見出し・リスト・強調・引用・HTML タグ等）を除去し、長文は上限 **500 文字** で文／読点境界を優先して安全に区切る。英語モード（`en`）またはかな・漢字を含まない非日本語テキストは TTS をスキップし、既存の無音 `viseme.ts` 口パクへ自動フォールバック（設定画面の試聴のみ表示言語に関わらず日本語で再生）。
-  - **文単位合成＆連続キュー再生・即時停止**: Worker 内で `speaker.utterances()` + `speaker.synthesize()` を文単位で回し、Transferable な `Float32Array` を順次メインスレッドへ返却して `AudioContext` + `AnalyserNode` + `GainNode` で連続再生。世代トークンにより、新規応答・チャット停止ボタン・会話リセット・キャラ切替・ペット非表示・アプリ終了時は再生中音声と後続キューを即時破棄する一方、チャット窓を閉じただけの場合は読み上げを継続。
+  - **笑い声・感情連動タイミング調整（`durations`）**: `speaker.synthesize()` の `durations` コールバック（[petTtsTiming.ts](../src/engine/petTtsTiming.ts) の `adjustTtsDurations`）により、句単位のテキスト照合＋音素スパン厳密マッチで既知の笑い表現（「あはは」「えへへ」「ふふっ」等）の拍均一化と末尾母音の過度な引き伸ばし抑制を実行（通常語への誤爆防止・子音下限 `2` / 母音下限 `4` フレーム保護・`0` フレーム維持・合計 `2950` フレーム上限クランプ付き）。あわせて 6 感情＋`intensity`（未指定時 `0.85`）に応じた句中ポーズ（`_`）・`<bos>`・句末母音のタイミングを微調整する。設定画面のボイス試聴（`isPreview: true`）時はタイミング調整をバイパスし、素の声質・速度を確認できる。
+  - **文単位合成＆連続キュー再生・即時停止**: Worker 内で `speaker.utterances()` + `speaker.synthesize()` を文単位で回し、Transferable な `Float32Array` と確定タイミング（`symbols`・`frames`・`frameMs`）を順次メインスレッドへ返却して `AudioContext` + `AnalyserNode` + `GainNode` で連続再生。世代トークンにより、新規応答・チャット停止ボタン・会話リセット・キャラ切替・ペット非表示・アプリ終了時は再生中音声と後続キューを即時破棄する一方、チャット窓を閉じただけの場合は読み上げを継続。
   - **非フォーカス自動再生＆居眠り連動**: Electron 起動時（`app.whenReady()` 前）に `autoplay-policy=no-user-gesture-required` を設定し、`focusable: false` のペットウィンドウ（`?mode=pet`）でも確実に再生。再生中は居眠り遷移を抑止し、再生終了時に `recordActivity()` で無操作タイマーを更新。
 - **口パク優先順位と無音テキスト口パク**:
-  - **口パク優先順位**: **Studio 連携 `remoteFrame`**（`frame:params`、TTL 250ms） ＞ **マイクリップシンク** ＞ **TTS 口パク**（文ごとの `buildVisemeTimeline()` を実音声長にスケーリング＋`AnalyserNode` RMS 振幅変調） ＞ **無音テキスト口パク**。
+  - **口パク優先順位**: **Studio 連携 `remoteFrame`**（`frame:params`、TTL 250ms） ＞ **マイクリップシンク** ＞ **TTS 口パク**（`durations` で確定した音素列 `symbols` とフレーム数 `frames` × `frameMs` から [petTtsTiming.ts](../src/engine/petTtsTiming.ts) の `buildPhonemeVisemeTimeline()` で生成する音素同期リップシンク＋`AnalyserNode` RMS 振幅変調。タイミング情報が欠落・無効な場合のみ従来の [viseme.ts](../src/engine/viseme.ts) スケーリングへフォールバック） ＞ **無音テキスト口パク**。
   - **無音テキスト口パク（フォールバック）**: TTS が OFF・英語モード・非日本語テキスト・合成スキップ時は、応答テキストからコードブロック・URL を除去した先頭 90 文字を [viseme.ts](../src/engine/viseme.ts) の `buildVisemeTimeline(snippet, 1.35)` で `REST`/`A`/`I`/`U`/`E`/`O` 時間軸に変換して再生（**0.7 秒〜最大 4.5 秒**、末尾 350ms フェードアウト、空文字時は 920ms の簡易 AIUEO フォールバック）。
 - **スキーマ非対応時フォールバック＆3 段階パース**（[petAgyClient.cjs](../electron/petAgyClient.cjs)）:
   - 応答パース優先順: ① `structured_output` オブジェクト → ② `response` 文字列内の生 JSON または単一 Markdown JSON コードフェンス → ③ プレーンテキスト（`emotion = 'neutral'`, `intensity = null`）。
@@ -180,7 +181,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | | **現在の選択モデル / 保存ステータス / `agy` パス表示** | 実装済 | 現在のモデル名・ID、保存状態バッジ、解決済み `agy` バイナリパス（コピー可）を表示。 | — |
 | **キャラクター** | **編集対象キャラタブ** | 実装済 | ローカル配置された全キャラクターパックをタブ切替して個別編集（0 件時は配置ガイドを表示）。 | 現在ペットに表示中のキャラに緑ドット、未保存の容姿テキストまたは追加指示があるキャラに「未保存」バッジを表示。 |
 | | **性格・口調プリセット** | 実装済 | ドロップダウンで選択即保存＋読み取り専用プレビュー（説明文・プロンプト全文、日英切替対応）を表示。 | 全キャラ共通の **汎用 5 プリセット**（既定 `friendly`）:<br>1. `friendly`: 親しみやすい相棒 / Friendly Companion<br>2. `polite`: 丁寧・おしとやか / Polite & Gentle<br>3. `tsundere`: ツンデレ / Tsundere<br>4. `cool`: クール・簡潔 / Cool & Concise<br>5. `playful`: お茶目・ゆるめ / Playful & Casual<br>変更時に対象キャラの進行中会話を自動リセット。 |
-| | **読み上げボイス＆試聴** | 実装済 | キャラ別に日本語読み上げボイス（`mio` / `yamato`、既定 `mio`）をドロップダウン選択即保存。「**試聴**」ボタンで現在の速度・音量・選択ボイスによりサンプル文をペット本体で再生。 | **ボイスのみの変更時は会話履歴・`conversation_id` をリセットしない**（`tts-voice-changed` でペット本体へ即時反映）。 |
+| | **読み上げボイス＆試聴** | 実装済 | キャラ別に日本語読み上げボイス（`mio` / `yamato`、既定 `mio`）をドロップダウン選択即保存。「**試聴**」ボタンで現在の速度・音量・選択ボイスによりサンプル文をペット本体で再生。 | **ボイスのみの変更時は会話履歴・`conversation_id` をリセットしない**（`tts-voice-changed` でペット本体へ即時反映）。試聴時は `isPreview: true` により感情・笑いタイミング調整をバイパスして素の声質・速度を再生。 |
 | | **自分の容姿（外見テキスト）** | 実装済 | テキストエリアで確認・編集 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で空文字上書き（注入無効化）、`pack.json` 既定値がある場合は「**既定値に戻す**」でユーザー上書きを解除し既定値へ復帰。<br>「**`master.png` から自動生成**」ボタンで画像から外見要約ドラフトを自動生成。 | 上限 **300 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム、目安 150〜200 文字・箇条書き 3〜5 行）。「パック既定値」／「カスタム保存済み」バッジ表示。自動生成は ① `assets-src/<id>/master.png` → ② `.app` / `dist` 同梱 `dist/characters/<id>/master.png` → ③ ファイル選択ダイアログ（`png`/`jpg`/`jpeg`/`webp`）の順で画像を解決し、**ドラフト欄へ反映**（自動保存はせず確認・編集後に保存）。実効値の保存変更時に対象キャラの会話を自動リセット。 |
 | | **追加の指示（カスタム指示）** | 実装済 | テキストエリア入力 →「**保存して反映**」または **`⌘+Enter` / `Ctrl+Enter`** で保存。「**クリア**」で消去。 | 上限 **500 Unicode 文字**（コードポイント単位カウント・改行正規化・前後トリム）。保存変更時に対象キャラの会話を自動リセット。 |
 | | **チャットに感情バッジを表示** | 実装済 | トグルスイッチ（初期 OFF）。切替即保存し、開いているチャット画面へ即時反映。 | 会話履歴はリセットされない。 |
@@ -224,7 +225,7 @@ UI 文言（トレイ・右クリックメニュー、アプリメニュー、�
 | **Antigravity CLI（`agy`）** | **パス解決優先順**（[petAgyClient.cjs](../electron/petAgyClient.cjs)）:<br>1. 環境変数 `PET_AGY_PATH`（指定かつファイル存在時）<br>2. `/Applications/Gemini.app/Contents/Helpers/agy`（存在時）<br>3. `agy`（`PATH` フォールバック） | 未検出（`ENOENT`）時はチャットに解決言語で未検出エラーを表示。実行時は `shell: false`・`stdio: ['ignore', 'pipe', 'pipe']`、隔離作業ディレクトリ `<userData>/pet-chat-workspace` を自動作成し `--sandbox --disable-slash-commands` 付きで起動。 |
 | **Electron / `koffi`** | [package.json](../package.json): `electron@^35.7.5`, `koffi@^2.10.3`（`optionalDependencies`）。`2DRigCompanion.app` へ非 ASAR 同梱。 | `koffi` ロード失敗時は macOS CoreGraphics 連携（ロック中修飾キー監視・左ボタン離上監視・他アプリ操作時のグローバル入力連動頷き）が無効化されるがアプリ本体および `pet-chat:typing` IPC 経由のチャット入力連動頷きは継続動作。 |
 | **MediaPipe ローカル資産** | `@mediapipe/tasks-vision@^0.10.22-rc.20250304`、`public/mediapipe/wasm/`、`public/mediapipe/face_landmarker.task`（Apache-2.0 無改変同梱） | ビルド済み `dist/` へ同梱され完全オフライン動作（外部 CDN 不使用）。 |
-| **`chibi-runtime`＆ローカル TTS モデル資産** | `chibi-runtime@^0.2.0`、`public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`、`public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`、`public/tts/chibi-yomi/words.tsv`（Apache-2.0 無改変同梱） | ビルド済み `dist/tts/` および WASM バンドルへ同梱され完全オフラインで 24 kHz 日本語音声合成を実行（`cache: false` でエフェメラルポート問題を回避）。資産の有無は `npm run doctor` の `tts-models` 項目で診断可能。モデル欠損やロード失敗時は無音テキスト口パクへ安全フォールバック。 |
+| **`chibi-runtime`＆ローカル TTS モデル資産** | `chibi-runtime@^0.6.0`、`public/tts/chibi-tts/chibi-runtime/chibi-tts-int4.gguf`、`public/tts/chibi-yomi/chibi-runtime/chibi-yomi-int4.gguf`、`public/tts/chibi-yomi/words.tsv`（Apache-2.0 無改変同梱） | ビルド済み `dist/tts/` および WASM バンドルへ同梱され完全オフラインで 24 kHz 日本語音声合成を実行（`cache: false` でエフェメラルポート問題を回避）。資産の有無は `npm run doctor` の `tts-models` 項目で診断可能。モデル欠損やロード失敗時は無音テキスト口パクへ安全フォールバック。 |
 | **`pinyin-pro`** | `pinyin-pro@^3.29.5` | [viseme.ts](../src/engine/viseme.ts) で中国語テキスト（かなを含まない漢字文）の口型生成時に動的 import。読み込み失敗時は文字コード由来のフォールバック口型を使用。 |
 
 ### macOS 権限と未許可時のフォールバック
