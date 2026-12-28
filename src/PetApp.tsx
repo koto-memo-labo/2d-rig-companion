@@ -983,7 +983,6 @@ export function PetApp() {
     });
 
     const offGlobalInput = api.onGlobalInput?.((evt) => {
-      if (!nodOnInputRef.current) return;
       if (isDraggingRef.current || isResizingRef.current) return;
       if (
         evt.kind === 'click' &&
@@ -991,7 +990,9 @@ export function PetApp() {
       ) {
         return;
       }
-      interactionsRef.current.triggerInputNod(evt.kind, performance.now());
+      interactionsRef.current.triggerInputNod(evt.kind, performance.now(), {
+        allowNod: nodOnInputRef.current,
+      });
     });
 
     const offChatActivity = api.onChatActivity?.((evt) => {

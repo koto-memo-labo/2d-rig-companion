@@ -6,6 +6,10 @@ export type PetHitZone = 'head' | 'body';
 
 export type PetInputNodKind = 'key' | 'click';
 
+export interface PetInputNodOptions {
+  allowNod?: boolean;
+}
+
 export type PetClickReactionKind =
   | 'head-happy'
   | 'head-starry'
@@ -96,6 +100,14 @@ export const DEFAULT_SLEEP_DROWSY_START_SEC = 22;
 export const MIN_SLEEP_DROWSY_START_SEC = 10;
 export const MAX_SLEEP_DROWSY_START_SEC = 60;
 export const SLEEP_FULL_OFFSET_SEC = 10;
+
+export const SLEEP_NOD_AMPLITUDE_SCALE = 0.4;
+export const SLEEP_NOD_IMPULSE_SCALE = 0.38;
+export const SLEEP_NOD_DURATION_SEC = 0.64;
+export const TYPING_WAKE_MIN_INTERVAL_MS = 180;
+export const TYPING_WAKE_WINDOW_MS = 3000;
+export const TYPING_WAKE_THRESHOLD = 5;
+export const TYPING_WAKE_NOD_COOLDOWN_MS = 750;
 
 export interface PetInteractionSleepSettings {
   enabled: boolean;
@@ -224,6 +236,8 @@ export class PetInteractionController {
   private nodTiltDeg = 3.2;
   private nodTiltSign: -1 | 1 = 1;
   private nodSleepScale = 1;
+  private sleepKeyTimestamps: number[] = [];
+  private lastSleepKeyAcceptedMs = -Infinity;
 
   // Drag / picked-up flail state
   private isDragging = false;
@@ -282,6 +296,7 @@ export class PetInteractionController {
     this.nodCooldownUntilMs = nowMs;
     this.nodAmplitude = 1;
     this.nodSleepScale = 1;
+    this.resetSleepKeyHistory();
     this.chatThinking = false;
     this.chatThinkingBlend = 0;
     this.chatThinkingTime = 0;
@@ -326,8 +341,14 @@ export class PetInteractionController {
     return this.getSleepSettings();
   }
 
+  private resetSleepKeyHistory(): void {
+    this.sleepKeyTimestamps.length = 0;
+    this.lastSleepKeyAcceptedMs = -Infinity;
+  }
+
   public recordActivity(nowMs: number, trigger: 'move' | 'click' | 'drag' = 'move'): void {
     this.lastActivityMs = nowMs;
+    this.resetSleepKeyHistory();
     if (this.sleepBlend > 0.28 && trigger !== 'drag' && this.wakeElapsed < 0) {
       this.wakeElapsed = 0;
       this.pendingVerticalImpulse += 22;
@@ -718,11 +739,50 @@ export class PetInteractionController {
   }
 
   /**
-   * Trigger a cute vertical head nod in response to global typing or mouse clicks.
-   * Respects a cozy cooldown (~0.9-1.14s) to avoid headbanging during fast typing,
-   * yields to drag / click / head-pat / wake-up states, and reacts only softly while sleepy.
+   * Handle global typing or mouse clicks:
+   * - While awake (sleepBlend <= 0.15): refreshes the idle timer and clears sleepy-typing history
+   *   independently of nod cooldown or allowNod.
+   * - While drowsy/sleeping (sleepBlend > 0.15): tracks debounced keystrokes in a sliding window
+   *   independently of nod cooldown; continuous typing wakes the pet cleanly (with excl if sleepBlend > 0.28)
+   *   without colliding with a nod, while brief keystrokes produce a clearer sleepy nod (~40% scale + soft physics).
+   * - When allowNod is false: suppresses all nod animations and impulses while preserving idle-timer & wake behavior.
    */
-  public triggerInputNod(kind: PetInputNodKind, nowMs: number): boolean {
+  public triggerInputNod(
+    kind: PetInputNodKind,
+    nowMs: number,
+    options?: PetInputNodOptions
+  ): boolean {
+    const allowNod = options?.allowNod ?? true;
+    const isSleepy = this.sleepBlend > 0.15;
+
+    if (!isSleepy) {
+      this.resetSleepKeyHistory();
+      this.lastActivityMs = Math.max(this.lastActivityMs, nowMs);
+    } else if (kind === 'key') {
+      const cutoff = nowMs - TYPING_WAKE_WINDOW_MS;
+      while (this.sleepKeyTimestamps.length > 0 && this.sleepKeyTimestamps[0] < cutoff) {
+        this.sleepKeyTimestamps.shift();
+      }
+      if (nowMs - this.lastSleepKeyAcceptedMs >= TYPING_WAKE_MIN_INTERVAL_MS) {
+        this.lastSleepKeyAcceptedMs = nowMs;
+        this.sleepKeyTimestamps.push(nowMs);
+      }
+      if (this.sleepKeyTimestamps.length >= TYPING_WAKE_THRESHOLD) {
+        this.resetSleepKeyHistory();
+        this.nodElapsed = -1;
+        this.nodCooldownUntilMs = Math.max(
+          this.nodCooldownUntilMs,
+          nowMs + TYPING_WAKE_NOD_COOLDOWN_MS
+        );
+        this.recordActivity(nowMs, 'move');
+        return false;
+      }
+    }
+
+    if (!allowNod) {
+      return false;
+    }
+
     if (
       this.isDragging ||
       this.dragBlend > 0.05 ||
@@ -739,15 +799,14 @@ export class PetInteractionController {
       return false;
     }
 
-    const isSleepy = this.sleepBlend > 0.15;
-    if (!isSleepy) {
-      // Keep pet awake during active typing/clicking without startling her if already dozing
-      this.lastActivityMs = nowMs;
-    }
-    const sleepScale = lerp(1.0, 0.16, this.sleepBlend);
+    const sleepScale = lerp(1.0, SLEEP_NOD_AMPLITUDE_SCALE, this.sleepBlend);
 
     this.nodElapsed = 0;
-    this.nodDuration = isSleepy ? 0.58 : kind === 'key' ? 0.52 : 0.46;
+    this.nodDuration = isSleepy
+      ? SLEEP_NOD_DURATION_SEC
+      : kind === 'key'
+        ? 0.52
+        : 0.46;
     this.nodPitchDepth = kind === 'key' ? 22.0 : 18.5;
     this.nodBodyDepth = kind === 'key' ? 5.2 : 4.2;
     this.nodOffsetDepth = kind === 'key' ? 7.5 : 6.0;
@@ -759,12 +818,11 @@ export class PetInteractionController {
     const cooldownMs = isSleepy ? 1650 + this.rng() * 450 : 900 + this.rng() * 240;
     this.nodCooldownUntilMs = nowMs + cooldownMs;
 
-    // Lively onset impulses so bangs, twintails, ahoge & cat ears naturally follow through
-    if (!isSleepy) {
-      const amp = this.nodAmplitude;
-      this.pendingVerticalImpulse += (kind === 'key' ? 18.0 : 14.5) * amp;
-      this.pendingLateralImpulse += this.nodTiltSign * (kind === 'key' ? 10.5 : 8.5) * amp;
-    }
+    // Lively onset impulses while awake, and softer follow-through (~38%) while sleepy
+    const impulseScale = lerp(1.0, SLEEP_NOD_IMPULSE_SCALE, this.sleepBlend);
+    const amp = this.nodAmplitude * impulseScale;
+    this.pendingVerticalImpulse += (kind === 'key' ? 18.0 : 14.5) * amp;
+    this.pendingLateralImpulse += this.nodTiltSign * (kind === 'key' ? 10.5 : 8.5) * amp;
 
     return true;
   }
@@ -1150,7 +1208,12 @@ export class PetInteractionController {
       : 0;
     const sleepRate = targetSleep > this.sleepBlend ? 1.4 : 9.0;
     this.sleepBlend = lerp(this.sleepBlend, targetSleep, 1 - Math.exp(-sleepRate * dt));
-    if (this.sleepBlend < 0.004) this.sleepBlend = 0;
+    if (this.sleepBlend < 0.004) {
+      this.sleepBlend = 0;
+      if (this.sleepKeyTimestamps.length > 0) {
+        this.resetSleepKeyHistory();
+      }
+    }
 
     if (this.sleepBlend > 0.004) {
       this.sleepTime += dt;
@@ -1375,7 +1438,10 @@ export class PetInteractionController {
             curve = 0.5 * (1 + Math.cos(q * Math.PI));
           }
 
-          const liveSleepScale = Math.min(this.nodSleepScale, lerp(1.0, 0.16, this.sleepBlend));
+          const liveSleepScale = Math.min(
+            this.nodSleepScale,
+            lerp(1.0, SLEEP_NOD_AMPLITUDE_SCALE, this.sleepBlend)
+          );
           const eff = curve * this.nodAmplitude * liveSleepScale;
 
           // Temporarily soften upward cursor gaze so the nod visibly dips downward even from bottom-corner placement

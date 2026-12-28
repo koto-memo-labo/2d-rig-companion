@@ -2580,3 +2580,382 @@ test('pet-main.cjs routes pet-chat:typing to pet:global-input with sender, nodOn
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test(
+  'pet-main.cjs polls macOS global input when nodOnInput OR sleep.enabled is ON, stops when both are OFF, and resets tracker on sleep re-enable',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const mainPath = path.join(PROJECT_ROOT, 'electron', 'pet-main.cjs');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-global-input-sleep-poll-test-'));
+
+    const ipcHandlers = new Map();
+    const ipcListeners = new Map();
+    const createdWindows = [];
+    const globalInputEvents = [];
+    let lastTray = null;
+
+    class MockWebContents extends EventEmitter {
+      constructor(kind) {
+        super();
+        this._kind = kind;
+        this._destroyed = false;
+        this._url = 'http://127.0.0.1:5173/';
+      }
+      isDestroyed() {
+        return this._destroyed;
+      }
+      isLoading() {
+        return false;
+      }
+      setWindowOpenHandler() {}
+      getURL() {
+        return this._url;
+      }
+      send(channel, payload) {
+        if (this._kind === 'pet' && channel === 'pet:global-input') {
+          globalInputEvents.push(payload);
+        }
+      }
+    }
+
+    class MockBrowserWindow extends EventEmitter {
+      constructor(opts = {}) {
+        super();
+        this._opts = opts;
+        this._destroyed = false;
+        this._visible = Boolean(opts.show);
+        this._focused = false;
+        this._bounds = {
+          x: opts.x || 0,
+          y: opts.y || 0,
+          width: opts.width || 340,
+          height: opts.height || 460,
+        };
+        const preloadPath = opts.webPreferences?.preload || '';
+        this._kind = preloadPath.includes('chat')
+          ? 'chat'
+          : preloadPath.includes('settings')
+            ? 'settings'
+            : 'pet';
+        this.webContents = new MockWebContents(this._kind);
+        createdWindows.push(this);
+      }
+      isDestroyed() {
+        return this._destroyed;
+      }
+      isVisible() {
+        return this._visible;
+      }
+      isFocused() {
+        return this._focused;
+      }
+      isMinimized() {
+        return false;
+      }
+      isResizable() {
+        return Boolean(this._opts.resizable);
+      }
+      setResizable() {}
+      setTitle() {}
+      setBounds(b) {
+        this._bounds = { ...b };
+      }
+      getBounds() {
+        return { ...this._bounds };
+      }
+      setShape() {}
+      setVisibleOnAllWorkspaces() {}
+      setAlwaysOnTop() {}
+      setIgnoreMouseEvents() {}
+      show() {
+        this._visible = true;
+        this.emit('show');
+      }
+      showInactive() {
+        this._visible = true;
+        this.emit('show');
+      }
+      hide() {
+        const wasFocused = this._focused;
+        this._visible = false;
+        this._focused = false;
+        if (wasFocused) {
+          this.emit('blur');
+        }
+        this.emit('hide');
+      }
+      focus() {
+        this._focused = true;
+        this.emit('focus');
+      }
+      restore() {}
+      destroy() {
+        this._destroyed = true;
+        this._visible = false;
+        this._focused = false;
+        this.webContents._destroyed = true;
+        this.emit('closed');
+      }
+      loadURL(url) {
+        this.webContents._url = url;
+        return Promise.resolve();
+      }
+    }
+    MockBrowserWindow.getFocusedWindow = () => createdWindows.find((w) => w._focused) || null;
+
+    const mockApp = new EventEmitter();
+    mockApp.name = '2D Rig Companion';
+    mockApp.commandLine = { appendSwitch() {} };
+    mockApp.dock = { hide() {} };
+    mockApp.getLocale = () => 'ja-JP';
+    mockApp.requestSingleInstanceLock = () => true;
+    mockApp.getPath = () => tmpDir;
+    mockApp.whenReady = () => Promise.resolve();
+    mockApp.focus = () => {};
+    mockApp.quit = () => {};
+    mockApp.exit = () => {};
+
+    const mockElectron = {
+      app: mockApp,
+      BrowserWindow: MockBrowserWindow,
+      Menu: {
+        setApplicationMenu() {},
+        buildFromTemplate: (template) => ({ template, popup() {} }),
+      },
+      Tray: class extends EventEmitter {
+        constructor() {
+          super();
+          lastTray = this;
+        }
+        setToolTip() {}
+        setContextMenu(menu) {
+          this.lastMenu = menu;
+        }
+        destroy() {}
+      },
+      dialog: { showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }) },
+      globalShortcut: {
+        register: () => true,
+        unregisterAll() {},
+      },
+      ipcMain: {
+        handle(channel, fn) {
+          ipcHandlers.set(channel, fn);
+        },
+        on(channel, fn) {
+          ipcListeners.set(channel, fn);
+        },
+      },
+      nativeImage: {
+        createFromPath: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
+        createEmpty: () => ({ isEmpty: () => true }),
+      },
+      screen: {
+        getPrimaryDisplay: () => ({
+          bounds: { x: 0, y: 0, width: 1440, height: 900 },
+          workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        }),
+        getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }],
+        getDisplayMatching: () => ({
+          bounds: { x: 0, y: 0, width: 1440, height: 900 },
+          workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        }),
+        getDisplayNearestPoint: () => ({ bounds: { x: 0, y: 0, width: 1440, height: 900 } }),
+        getCursorScreenPoint: () => ({ x: 900, y: 500 }),
+      },
+      session: {
+        defaultSession: {
+          setPermissionCheckHandler() {},
+          setPermissionRequestHandler() {},
+        },
+      },
+    };
+
+    const fakeAgyClient = {
+      workspaceDir: path.join(tmpDir, 'ws'),
+      resolveBinaryPath: () => '/mock/agy',
+      getCachedModels: () => ({
+        status: 'ready',
+        models: [],
+        error: null,
+        errorCode: null,
+        errorMeta: null,
+      }),
+      listModels: () => Promise.resolve([]),
+      isBusy: () => false,
+      getConversationId: () => null,
+      resetConversation() {},
+      cancelCurrent: () => false,
+      sendMessage: () => Promise.resolve({ reply: 'ok', emotion: 'neutral', intensity: 0 }),
+      dispose() {},
+    };
+
+    const mockCounts = { 1: 10, 3: 5, 10: 100 };
+    let keyCounterPollCalls = 0;
+    const mockKoffi = {
+      load() {
+        return {
+          func(signature) {
+            if (signature.includes('CGEventSourceCounterForEventType')) {
+              return (_stateID, eventType) => {
+                if (eventType === 10) keyCounterPollCalls += 1;
+                return mockCounts[eventType] ?? 0;
+              };
+            }
+            if (signature.includes('CGEventSourceSecondsSinceLastEventType')) {
+              return () => 10.0;
+            }
+            if (signature.includes('CGEventSourceFlagsState')) {
+              return () => 0n;
+            }
+            if (signature.includes('CGEventSourceButtonState')) {
+              return () => false;
+            }
+            return () => 0;
+          },
+        };
+      },
+    };
+
+    let capturedCursorTick = null;
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    globalThis.setInterval = (fn, delay, ...args) => {
+      if (delay === 33) {
+        capturedCursorTick = fn;
+        return { __mockCursorTimer: true };
+      }
+      return originalSetInterval(fn, delay, ...args);
+    };
+    globalThis.clearInterval = (handle) => {
+      if (handle && handle.__mockCursorTimer) {
+        capturedCursorTick = null;
+        return;
+      }
+      return originalClearInterval(handle);
+    };
+
+    const originalLoad = Module._load;
+    const originalArgv = process.argv.slice();
+    const prevSigterm = process.listeners('SIGTERM');
+    const prevSigint = process.listeners('SIGINT');
+
+    const mockDistDir = path.join(tmpDir, 'mock-dist');
+    fs.mkdirSync(mockDistDir, { recursive: true });
+    fs.writeFileSync(path.join(mockDistDir, 'index.html'), '<!doctype html>', 'utf8');
+
+    delete require.cache[mainPath];
+    process.argv = [
+      process.argv[0],
+      mainPath,
+      '--url=http://127.0.0.1:5173/?mode=pet&lang=ja',
+      `--dist=${mockDistDir}`,
+    ];
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === 'electron') return mockElectron;
+      if (request === 'koffi') return mockKoffi;
+      if (request === './petAgyClient.cjs' && parent?.filename === mainPath) {
+        return { createPetAgyClient: () => fakeAgyClient };
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    const drainGlobalInputs = () => globalInputEvents.splice(0, globalInputEvents.length);
+
+    try {
+      require(mainPath);
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      const petWin = createdWindows.find((w) => w._kind === 'pet');
+      assert.ok(petWin, 'Expected pet window');
+
+      petWin.emit('ready-to-show');
+      assert.equal(typeof capturedCursorTick, 'function', 'Expected 33ms cursor polling callback');
+
+      // Open settings window (then unfocus it so global input simulates another app being focused)
+      const settingsItem = lastTray?.lastMenu?.template?.find((item) => item.label === '設定...');
+      assert.ok(settingsItem, 'Expected settings tray menu item');
+      settingsItem.click();
+      const settingsWin = createdWindows.find((w) => w._kind === 'settings');
+      assert.ok(settingsWin, 'Expected settings window');
+      settingsWin._focused = false;
+      const settingsEvent = { sender: settingsWin.webContents };
+
+      const findNodMenuItem = () =>
+        lastTray?.lastMenu?.template?.find((item) => item.label === '入力に連動して頷く');
+
+      // 1. Default (nodOnInput=true, sleep.enabled=true): baseline poll + increment emits key
+      capturedCursorTick();
+      assert.deepEqual(drainGlobalInputs(), []);
+      mockCounts[10] = 101;
+      capturedCursorTick();
+      assert.equal(drainGlobalInputs().length, 1);
+
+      // 2. Turn nodOnInput OFF while sleep.enabled=true -> polling continues and emits key
+      const nodItem = findNodMenuItem();
+      assert.equal(nodItem?.checked, true);
+      nodItem.click();
+      assert.equal(findNodMenuItem()?.checked, false);
+
+      const callsBeforeNodOff = keyCounterPollCalls;
+      mockCounts[10] = 102;
+      capturedCursorTick();
+      assert.equal(keyCounterPollCalls, callsBeforeNodOff + 1);
+      const nodOffBatch = drainGlobalInputs();
+      assert.equal(nodOffBatch.length, 1);
+      assert.equal(nodOffBatch[0].kind, 'key');
+
+      // 3. Turn sleep.enabled OFF while nodOnInput=false -> both OFF, polling stops completely
+      const disableRes = ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, { enabled: false });
+      assert.equal(disableRes.ok, true);
+
+      const callsWhenBothOff = keyCounterPollCalls;
+      mockCounts[10] = 110;
+      capturedCursorTick();
+      mockCounts[10] = 115;
+      capturedCursorTick();
+      assert.equal(
+        keyCounterPollCalls,
+        callsWhenBothOff,
+        'sampleMacGlobalInput must not be called when both nodOnInput and sleep.enabled are false'
+      );
+      assert.deepEqual(drainGlobalInputs(), []);
+
+      // 4. Re-enable sleep.enabled=true while nodOnInput=false -> tracker resets so first poll does not spuriously emit
+      mockCounts[10] = 120;
+      const reenableRes = ipcHandlers.get('pet-settings:set-sleep')(settingsEvent, { enabled: true });
+      assert.equal(reenableRes.ok, true);
+
+      capturedCursorTick();
+      assert.equal(keyCounterPollCalls, callsWhenBothOff + 1);
+      assert.deepEqual(
+        drainGlobalInputs(),
+        [],
+        'first poll after re-enabling sleep must only establish baseline without spurious key event'
+      );
+
+      // Subsequent real key increment emits normally
+      mockCounts[10] = 121;
+      capturedCursorTick();
+      const resumedBatch = drainGlobalInputs();
+      assert.equal(resumedBatch.length, 1);
+      assert.equal(resumedBatch[0].kind, 'key');
+    } finally {
+      globalThis.setInterval = originalSetInterval;
+      globalThis.clearInterval = originalClearInterval;
+      mockApp.emit('before-quit');
+      for (const fn of process.listeners('SIGTERM')) {
+        if (!prevSigterm.includes(fn)) process.removeListener('SIGTERM', fn);
+      }
+      for (const fn of process.listeners('SIGINT')) {
+        if (!prevSigint.includes(fn)) process.removeListener('SIGINT', fn);
+      }
+      Module._load = originalLoad;
+      process.argv = originalArgv;
+      delete require.cache[mainPath];
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+);

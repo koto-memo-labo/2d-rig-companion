@@ -23,6 +23,12 @@ import {
   normalizePetChatEmotion,
   PetInteractionController,
   SLEEP_FULL_OFFSET_SEC,
+  SLEEP_NOD_AMPLITUDE_SCALE,
+  SLEEP_NOD_IMPULSE_SCALE,
+  TYPING_WAKE_MIN_INTERVAL_MS,
+  TYPING_WAKE_NOD_COOLDOWN_MS,
+  TYPING_WAKE_THRESHOLD,
+  TYPING_WAKE_WINDOW_MS,
 } from '../src/engine/petInteractions.ts';
 
 registerHooks({
@@ -651,8 +657,11 @@ test('global input nod yields to drag and click reactions and reacts only subtly
   assert.equal(sleepCtrl.triggerInputNod('key', 38100), true);
 
   let maxDeltaFromSleep = 0;
+  let maxSleepEyeOpen = 0;
+  let maxSoftVertImpulse = 0;
+  let maxSoftLatImpulse = 0;
   let wokeUp = false;
-  for (let i = 1; i <= 16; i++) {
+  for (let i = 1; i <= 20; i++) {
     const p = createDefaultParams();
     const res = sleepCtrl.step(p, {
       dt: 0.03,
@@ -664,15 +673,376 @@ test('global input nod yields to drag and click reactions and reacts only subtly
     if (res.stateLabel === 'waking' || res.spawns.some((s) => s.kind === 'excl')) {
       wokeUp = true;
     }
+    assert.equal(res.motion.eyeTightClose, 0, 'sleepy nod must keep eyeTightClose === 0');
     maxDeltaFromSleep = Math.max(maxDeltaFromSleep, Math.abs(p.ParamAngleY - baselineSleepAngleY));
+    maxSleepEyeOpen = Math.max(maxSleepEyeOpen, p.ParamEyeLOpen, p.ParamEyeROpen);
+    maxSoftVertImpulse = Math.max(maxSoftVertImpulse, res.physicsForces.verticalImpulse ?? 0);
+    maxSoftLatImpulse = Math.max(maxSoftLatImpulse, Math.abs(res.physicsForces.lateralImpulse ?? 0));
   }
 
-  assert.equal(wokeUp, false, 'typing while sleeping must not startle pet awake');
+  assert.equal(wokeUp, false, 'single keystroke while sleeping must not startle pet awake');
   assert.ok(sleepCtrl.isCurrentlySleeping(), 'pet should stay peacefully asleep');
+  assert.ok(maxSleepEyeOpen < 0.1, `expected closed eyes during sleepy nod, got ${maxSleepEyeOpen}`);
   assert.ok(
-    maxDeltaFromSleep < 6,
-    `expected subtle damped reaction while sleeping, got delta ${maxDeltaFromSleep}`
+    maxDeltaFromSleep > 5 && maxDeltaFromSleep < 13,
+    `expected clearer but damped sleepy nod (5..13 deg), got delta ${maxDeltaFromSleep}`
   );
+  assert.ok(
+    maxSoftVertImpulse > 4 && maxSoftVertImpulse < 10,
+    `expected soft vertical physics impulse while sleeping, got ${maxSoftVertImpulse}`
+  );
+  assert.ok(
+    maxSoftLatImpulse > 2 && maxSoftLatImpulse < 6.5,
+    `expected soft lateral physics impulse while sleeping, got ${maxSoftLatImpulse}`
+  );
+});
+
+test('brief typing (1-3 keys) while sleeping plays enhanced sleepy nod without waking', () => {
+  assert.equal(SLEEP_NOD_AMPLITUDE_SCALE, 0.4);
+  assert.equal(SLEEP_NOD_IMPULSE_SCALE, 0.38);
+  assert.equal(TYPING_WAKE_MIN_INTERVAL_MS, 180);
+  assert.equal(TYPING_WAKE_WINDOW_MS, 3000);
+  assert.equal(TYPING_WAKE_THRESHOLD, 5);
+  assert.equal(TYPING_WAKE_NOD_COOLDOWN_MS, 750);
+
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  let baselineSleepAngleY = 0;
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    const p = createDefaultParams();
+    ctrl.step(p, {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    baselineSleepAngleY = p.ParamAngleY;
+  }
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // 3 keystrokes spaced 220ms apart -> 1st starts sleepy nod, 2nd & 3rd stay under wake threshold (5)
+  assert.equal(ctrl.triggerInputNod('key', 38100), true);
+  assert.equal(ctrl.triggerInputNod('key', 38320), false);
+  assert.equal(ctrl.triggerInputNod('key', 38540), false);
+
+  let maxDelta = 0;
+  let sawSoftImpulse = false;
+  let wokeUp = false;
+  let maxEyeOpen = 0;
+  for (let i = 1; i <= 24; i++) {
+    const p = createDefaultParams();
+    const res = ctrl.step(p, {
+      dt: 0.03,
+      nowMs: 38100 + i * 30,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (res.stateLabel === 'waking' || res.spawns.some((s) => s.kind === 'excl')) {
+      wokeUp = true;
+    }
+    assert.equal(res.motion.eyeTightClose, 0);
+    maxDelta = Math.max(maxDelta, Math.abs(p.ParamAngleY - baselineSleepAngleY));
+    maxEyeOpen = Math.max(maxEyeOpen, p.ParamEyeLOpen, p.ParamEyeROpen);
+    if ((res.physicsForces.verticalImpulse ?? 0) > 4 && Math.abs(res.physicsForces.lateralImpulse ?? 0) > 2) {
+      sawSoftImpulse = true;
+    }
+  }
+
+  assert.equal(wokeUp, false, '3 brief keystrokes must not wake sleeping pet');
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+  assert.ok(maxEyeOpen < 0.1, `expected eyes to stay closed, got ${maxEyeOpen}`);
+  assert.ok(maxDelta > 5 && maxDelta < 13, `expected sleepy nod dip 5..13 deg, got ${maxDelta}`);
+  assert.equal(sawSoftImpulse, true, 'expected soft physics impulse on sleepy nod');
+});
+
+test('continuous typing while sleeping wakes pet with excl, cancels active sleepy nod, and enforces 750ms post-wake grace', () => {
+  // 1. Waking mid-sleepy-nod (keys inside sleepy nod cooldown still count toward wake threshold)
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // Key #1 starts sleepy nod (~0.64s duration, ~1.875s cooldown)
+  assert.equal(ctrl.triggerInputNod('key', 38100), true);
+  assert.equal(ctrl.isCurrentlyNodding(), true);
+  ctrl.step(createDefaultParams(), {
+    dt: 0.05,
+    nowMs: 38200,
+    externalFaceActive: false,
+    audioActive: false,
+    cursorFollowEnabled: true,
+  });
+
+  // Keys #2..#4 during cooldown count independently without waking yet
+  assert.equal(ctrl.triggerInputNod('key', 38300), false);
+  assert.equal(ctrl.triggerInputNod('key', 38500), false);
+  assert.equal(ctrl.triggerInputNod('key', 38700), false);
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // Key #5 reaches threshold -> wakes immediately, cancels active nod, and does not start a new nod
+  assert.equal(ctrl.triggerInputNod('key', 38900), false);
+  assert.equal(ctrl.isCurrentlyNodding(), false, 'wake-up must cancel any active sleepy nod');
+
+  let sawWaking = false;
+  let sawExcl = false;
+  for (let i = 1; i <= 15; i++) {
+    const res = ctrl.step(createDefaultParams(), {
+      dt: 0.04,
+      nowMs: 38900 + i * 40,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (res.stateLabel === 'waking') sawWaking = true;
+    if (res.spawns.some((s) => s.kind === 'excl')) sawExcl = true;
+    assert.equal(res.motion.eyeTightClose, 0);
+  }
+  assert.equal(sawWaking, true, 'expected waking state after 5 continuous keystrokes');
+  assert.equal(sawExcl, true, 'expected excl particle on continuous typing wake-up');
+  assert.equal(ctrl.isCurrentlySleeping(), false);
+
+  // 2. Verify explicit 750ms post-wake grace cooldown when sleepy cooldown already expired before key #5
+  const graceCtrl = new PetInteractionController(0, () => 0.5);
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    graceCtrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  // Key #1 at 38100 sets sleepy cooldown until 39975ms; keys #2..#4 at 38400/38700/39000
+  assert.equal(graceCtrl.triggerInputNod('key', 38100), true);
+  for (let ms = 38150; ms <= 40050; ms += 50) {
+    if (ms === 38400 || ms === 38700 || ms === 39000) {
+      assert.equal(graceCtrl.triggerInputNod('key', ms), false);
+    }
+    graceCtrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  // Sleepy cooldown (39975ms) has now expired; key #5 at 40100ms (within 3000ms window) wakes pet
+  assert.equal(graceCtrl.triggerInputNod('key', 40100), false);
+  // Advance past 0.45s wake animation (to 40650ms) -> still inside 750ms grace (until 40850ms)
+  for (let ms = 40150; ms <= 40650; ms += 50) {
+    graceCtrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(graceCtrl.isCurrentlySleeping(), false);
+  assert.equal(
+    graceCtrl.triggerInputNod('key', 40700),
+    false,
+    'normal nod must stay suppressed during 750ms post-wake grace period'
+  );
+  assert.equal(
+    graceCtrl.triggerInputNod('key', 40850),
+    true,
+    'normal awake nod should resume once 750ms post-wake grace period elapses'
+  );
+});
+
+test('rapid 33ms key-repeat burst is debounced by 180ms and does not spuriously wake sleeping pet', () => {
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // 10 rapid 33ms ticks (~300ms total): only 2 timestamps accepted (at 38100 and 38298) -> must stay asleep
+  let sawExcl = false;
+  for (let i = 0; i < 10; i++) {
+    const t = 38100 + i * 33;
+    ctrl.triggerInputNod('key', t);
+    const res = ctrl.step(createDefaultParams(), {
+      dt: 0.033,
+      nowMs: t,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (res.spawns.some((s) => s.kind === 'excl')) sawExcl = true;
+  }
+  assert.equal(sawExcl, false, 'short 300ms key-repeat burst must not trigger wake-up');
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+});
+
+test('continuous typing during early drowsy (0.15 < sleepBlend <= 0.28) recovers smoothly without excl', () => {
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  let reachedEarlyDrowsyMs = -1;
+  for (let ms = 100; ms <= 28000; ms += 50) {
+    const res = ctrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (res.stateLabel === 'drowsy') {
+      reachedEarlyDrowsyMs = ms;
+      break;
+    }
+  }
+  assert.ok(reachedEarlyDrowsyMs > 0, 'expected pet to enter early drowsy state');
+
+  // 5 keystrokes spaced 180ms apart while sleepBlend is still <= 0.28
+  // Keep stepping cleanly while testing that no excl spawns and pet returns to idle
+  let sawExcl = false;
+  let sawWaking = false;
+  const startMs = reachedEarlyDrowsyMs;
+  for (let k = 0; k < 5; k++) {
+    ctrl.triggerInputNod('key', startMs + k * 180);
+  }
+  let finalRes;
+  for (let i = 1; i <= 15; i++) {
+    finalRes = ctrl.step(createDefaultParams(), {
+      dt: 0.04,
+      nowMs: startMs + 720 + i * 40,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (finalRes.spawns.some((s) => s.kind === 'excl')) sawExcl = true;
+    if (finalRes.stateLabel === 'waking') sawWaking = true;
+  }
+
+  assert.equal(sawExcl, false, 'early drowsy recovery must not spawn startled excl');
+  assert.equal(sawWaking, false, 'early drowsy recovery must not enter startled waking state');
+  assert.equal(finalRes.stateLabel, 'idle');
+  assert.equal(ctrl.isCurrentlySleeping(), false);
+});
+
+test('allowNod: false preserves awake idle-timer refresh and continuous-typing wake without nodding', () => {
+  // 1. Awake typing with allowNod: false prevents sleep over 36s with zero nod motion
+  const awakeCtrl = new PetInteractionController(0, () => 0.5);
+  let minAngleY = 0;
+  for (let ms = 100; ms <= 36000; ms += 100) {
+    if (ms % 1500 === 0) {
+      assert.equal(awakeCtrl.triggerInputNod('key', ms, { allowNod: false }), false);
+      assert.equal(awakeCtrl.isCurrentlyNodding(), false);
+    }
+    const p = createDefaultParams();
+    awakeCtrl.step(p, {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    minAngleY = Math.min(minAngleY, p.ParamAngleY);
+  }
+  assert.equal(awakeCtrl.isCurrentlySleeping(), false, 'typing with allowNod: false must keep pet awake');
+  assert.ok(minAngleY > -5, `expected no nod dip when allowNod: false, got minAngleY=${minAngleY}`);
+
+  // 2. Sleeping brief typing with allowNod: false neither nods nor wakes; continuous typing wakes without nodding
+  const sleepCtrl = new PetInteractionController(0, () => 0.5);
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    sleepCtrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(sleepCtrl.isCurrentlySleeping(), true);
+
+  // Brief typing (3 keys) -> no nod, no wake
+  assert.equal(sleepCtrl.triggerInputNod('key', 38100, { allowNod: false }), false);
+  assert.equal(sleepCtrl.triggerInputNod('key', 38300, { allowNod: false }), false);
+  assert.equal(sleepCtrl.triggerInputNod('key', 38500, { allowNod: false }), false);
+  assert.equal(sleepCtrl.isCurrentlyNodding(), false);
+  assert.equal(sleepCtrl.isCurrentlySleeping(), true);
+
+  // 4th & 5th keys -> wakes with excl, still no nod
+  assert.equal(sleepCtrl.triggerInputNod('key', 38700, { allowNod: false }), false);
+  assert.equal(sleepCtrl.triggerInputNod('key', 38900, { allowNod: false }), false);
+  assert.equal(sleepCtrl.isCurrentlyNodding(), false);
+
+  let sawWaking = false;
+  let sawExcl = false;
+  for (let i = 1; i <= 15; i++) {
+    const res = sleepCtrl.step(createDefaultParams(), {
+      dt: 0.04,
+      nowMs: 38900 + i * 40,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+    if (res.stateLabel === 'waking') sawWaking = true;
+    if (res.spawns.some((s) => s.kind === 'excl')) sawExcl = true;
+  }
+  assert.equal(sawWaking, true, 'continuous typing with allowNod: false must wake sleeping pet');
+  assert.equal(sawExcl, true, 'continuous typing wake with allowNod: false must spawn excl');
+  assert.equal(sleepCtrl.isCurrentlySleeping(), false);
+});
+
+test('reset() clears continuous-typing wake history', () => {
+  const ctrl = new PetInteractionController(0, () => 0.5);
+  for (let ms = 1000; ms <= 38000; ms += 100) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // Accumulate 4 keys (1 short of wake)
+  ctrl.triggerInputNod('key', 38100);
+  ctrl.triggerInputNod('key', 38300);
+  ctrl.triggerInputNod('key', 38500);
+  ctrl.triggerInputNod('key', 38700);
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+
+  // Reset and re-enter sleep -> a single key must NOT carry over prior 4 keys to trigger wake
+  ctrl.reset(40000);
+  for (let ms = 41000; ms <= 78000; ms += 100) {
+    ctrl.step(createDefaultParams(), {
+      dt: 0.05,
+      nowMs: ms,
+      externalFaceActive: false,
+      audioActive: false,
+      cursorFollowEnabled: true,
+    });
+  }
+  assert.equal(ctrl.isCurrentlySleeping(), true);
+  assert.equal(ctrl.triggerInputNod('key', 78100), true);
+  const res = ctrl.step(createDefaultParams(), {
+    dt: 0.04,
+    nowMs: 78140,
+    externalFaceActive: false,
+    audioActive: false,
+    cursorFollowEnabled: true,
+  });
+  assert.notEqual(res.stateLabel, 'waking');
+  assert.equal(res.spawns.some((s) => s.kind === 'excl'), false);
+  assert.equal(ctrl.isCurrentlySleeping(), true);
 });
 
 test('chat thinking pose tilts head, looks slightly upward, prevents sleep, and wakes a sleeping pet naturally', () => {

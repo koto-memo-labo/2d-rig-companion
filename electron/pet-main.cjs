@@ -624,10 +624,22 @@ function setClickThroughLocked(locked) {
   sendMainAction({ type: 'lock-changed', locked: next });
 }
 
+function isSleepEnabled() {
+  return getSleepSettingsSnapshot(petSettings).enabled;
+}
+
+function shouldPollGlobalInput() {
+  return Boolean(trayState.nodOnInput || isSleepEnabled());
+}
+
 function setNodOnInput(enabled) {
+  const wasPolling = shouldPollGlobalInput();
   const next = Boolean(enabled);
   trayState.nodOnInput = next;
-  globalInputTracker.reset();
+  const nowPolling = shouldPollGlobalInput();
+  if (wasPolling !== nowPolling) {
+    globalInputTracker.reset();
+  }
   rebuildTrayMenu();
   sendMainAction({ type: 'nod-on-input-changed', enabled: next });
 }
@@ -703,7 +715,7 @@ function startCursorPolling() {
       ctrlPressed,
     });
 
-    if (trayState.nodOnInput) {
+    if (shouldPollGlobalInput()) {
       const samples = sampleMacGlobalInput();
       if (samples) {
         const nowMs = performance.now();
@@ -716,7 +728,7 @@ function startCursorPolling() {
         ) {
           lastInputDebugHeartbeatMs = nowMs;
           debugLog(
-            `global-input-sample keyCnt=${samples.keyDownCount} lClickCnt=${samples.leftMouseDownCount} rClickCnt=${samples.rightMouseDownCount} passthrough=${currentPassthrough} appFocused=${hasFocusedAppWindow}`
+            `global-input-sample keyCnt=${samples.keyDownCount} lClickCnt=${samples.leftMouseDownCount} rClickCnt=${samples.rightMouseDownCount} passthrough=${currentPassthrough} appFocused=${hasFocusedAppWindow} nodOnInput=${trayState.nodOnInput} sleepEnabled=${isSleepEnabled()}`
           );
         }
         if (!dragState && !resizeState && !hasFocusedAppWindow) {
@@ -2435,8 +2447,12 @@ function setupIpc() {
       return { ok: false, error: 'Empty sleep patch' };
     }
     try {
+      const prevSleepEnabled = isSleepEnabled();
       petSettings = petSettingsStore.setSleep(safePatch);
       const nextSleep = getSleepSettingsSnapshot(petSettings);
+      if ((!prevSleepEnabled && nextSleep.enabled) || !shouldPollGlobalInput()) {
+        globalInputTracker.reset();
+      }
       debugLog(
         `pet settings sleep updated enabled=${nextSleep.enabled} drowsyStartSeconds=${nextSleep.drowsyStartSeconds}`
       );
