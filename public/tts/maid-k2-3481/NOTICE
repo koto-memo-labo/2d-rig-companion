@@ -1,0 +1,43 @@
+AI Maid K2-3481 for chibi-tts
+Copyright 2026 uezo (https://x.com/uezochan)
+
+Derived from simulacra-inc/chibi-tts (Apache License 2.0).
+https://huggingface.co/simulacra-inc/chibi-tts
+Upstream work by Sakasegawa and Muhammed Nazeem, based on tiny-voca.
+The checkpoint adds the Japanese maid-k2-3481 voice. The exclamation token
+embedding was interpolated for release. INT8 and INT4 are quantized exports.
+For all three inference files, uezo removed the yamato and mio entries
+from the two speaker embedding tables and the per-voice settings after
+fine-tuning, retaining only maid-k2-3481 (voice index 0).
+The upstream config.json data entries describe the base model's provenance.
+
+The following notice is reproduced from the source repository for attribution.
+Only Japanese K2-3481 material was used here. The original Style-Bert-VITS2 weights,
+multilingual lists and raw audio are not included in this release.
+
+---- Source notice ----
+
+AI Maid K2-3481 Multilingual
+Copyright 2026 uezo (https://x.com/uezochan)
+
+This product includes a Style-Bert-VITS2 voice model and its training data,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software and data developed by third parties:
+
+- Bert-VITS2 2.1 base model, via litagin/Style-Bert-VITS2-1.0-base
+  (CC0 1.0). Original authors: Fish Audio and the Bert-VITS2 contributors.
+- Japanese speech generated with Irodori-TTS v4.1 Small (Aratako), MIT License.
+- English and Mandarin speech generated with Qwen3-TTS (Qwen Team, Alibaba),
+  Apache License 2.0.
+- AICA corpus by reinehonoka (developer of the AI VTuber 零音ほのか), CC0 1.0.
+  https://github.com/reinehonoka/aica-corpus
+- ITA corpus, Unlicense. https://github.com/mmorise/ita-corpus
+- THCHS-30 prompt text by Dong Wang, Xuewei Zhang and Zhiyong Zhang,
+  CSLT, Tsinghua University, Apache License 2.0. https://www.openslr.org/18/
+- CMU ARCTIC prompt text, Copyright (c) 2003 Carnegie Mellon University,
+  under the CMU ARCTIC license reproduced in corpus/licenses/cmu_arctic.txt.
+  Original authors: John Kominek and Alan W. Black.
+  Modification: audio and speaker metadata are omitted, file names are
+  converted to keys such as CMU_ARCTIC_A0001, and the prompts are used as
+  text for newly synthesized speech.

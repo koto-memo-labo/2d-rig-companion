@@ -1337,10 +1337,28 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     assert.equal(postVoiceChatState.hasConversation, true);
     assert.equal(conversationIds.get('alpha-pack'), 'conv-keep-lang-1');
 
+    // Switch voice to 3rd voice maid-k2-3481 without resetting conversation history
+    petMainActions.length = 0;
+    const maidVoiceRes = ipcHandlers.get('pet-settings:set-persona')(
+      settingsEvent,
+      'alpha-pack',
+      { voice: 'maid-k2-3481' }
+    );
+    assert.equal(maidVoiceRes.ok, true);
+    assert.equal(maidVoiceRes.conversationReset, false);
+    assert.equal(maidVoiceRes.state.personas['alpha-pack'].voice, 'maid-k2-3481');
+    assert.deepEqual(petMainActions, [
+      { type: 'tts-voice-changed', characterId: 'alpha-pack', voice: 'maid-k2-3481' },
+    ]);
+    const postMaidChatState = ipcHandlers.get('pet-chat:get-state')(chatEvent);
+    assert.equal(postMaidChatState.messages.length, 4);
+    assert.equal(postMaidChatState.hasConversation, true);
+    assert.equal(conversationIds.get('alpha-pack'), 'conv-keep-lang-1');
+
     // Preview TTS forwards tts-preview main action to pet window
     petMainActions.length = 0;
     const previewRes = ipcHandlers.get('pet-settings:preview-tts')(settingsEvent, {
-      voice: 'yamato',
+      voice: 'maid-k2-3481',
       speed: 1.1,
       volume: 0.6,
       text: 'テスト読み上げです。',
@@ -1349,7 +1367,7 @@ test('pet-main.cjs handles 0-character state, arbitrary character packs, tray to
     assert.deepEqual(petMainActions, [
       {
         type: 'tts-preview',
-        voice: 'yamato',
+        voice: 'maid-k2-3481',
         speed: 1.1,
         volume: 0.6,
         text: 'テスト読み上げです。',

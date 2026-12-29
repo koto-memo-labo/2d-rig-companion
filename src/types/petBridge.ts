@@ -6,9 +6,10 @@ import type {
   TrackingTelemetry,
 } from './live2d';
 import type { PetChatEmotion } from '../engine/petInteractions';
+import type { PetTtsVoice } from '../engine/petTtsText';
 import type { PetLanguageSetting, PetResolvedLanguage } from '../i18n/petTranslations';
 
-export type { PetChatEmotion, PetLanguageSetting, PetResolvedLanguage };
+export type { PetChatEmotion, PetLanguageSetting, PetResolvedLanguage, PetTtsVoice };
 
 export interface PetCharacterOption {
   id: string;
@@ -111,8 +112,6 @@ export interface PetSleepPatch {
   enabled?: boolean;
   drowsyStartSeconds?: number;
 }
-
-export type PetTtsVoice = 'mio' | 'yamato';
 
 export interface PetTtsSettings {
   enabled: boolean;

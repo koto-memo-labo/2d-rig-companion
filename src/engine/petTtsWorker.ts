@@ -1,4 +1,7 @@
-import { limitPeak, load, type Speaker } from 'chibi-runtime/tts';
+import { fetchChecked } from 'chibi-runtime';
+import { limitPeak, load as loadTts, type Speaker } from 'chibi-runtime/tts';
+import { load as loadYomi } from 'chibi-runtime/yomi';
+import { VALID_TTS_VOICES } from './petTtsText';
 import { adjustTtsDurations, type PetTtsPhonemeTiming } from './petTtsTiming';
 
 export type PetTtsWorkerRequest =
@@ -29,7 +32,23 @@ export type PetTtsWorkerResponse =
   | { type: 'done'; gen: number; spokenChunks: number }
   | { type: 'error'; gen?: number; message: string };
 
-let speakerPromise: Promise<Speaker> | null = null;
+type TtsModelKey = 'chibi-tts' | 'maid-k2-3481';
+type YomiReader = Awaited<ReturnType<typeof loadYomi>>;
+
+const MAID_K2_MODEL_REL_PATH = 'maid-k2-3481/chibi-tts-int8.gguf';
+const MAID_K2_MODEL_CHECK = {
+  size: 5049152,
+  sha256: '879d457ca7ee1270746beac53f3c5b616d5a0aeac0748196b063f66d0bd028c7',
+} as const;
+
+let readerPromise: Promise<YomiReader> | null = null;
+let readerBaseUrl = '';
+
+let activeSpeaker: Speaker | null = null;
+let activeModelKey: TtsModelKey | null = null;
+let activeSpeakerBaseUrl = '';
+let speakerTransition: Promise<void> = Promise.resolve();
+
 let loadedBaseUrl = './tts';
 let activeGen = 0;
 
@@ -47,27 +66,107 @@ function yieldMacrotask(): Promise<void> {
   });
 }
 
-function ensureSpeaker(baseUrl: string): Promise<Speaker> {
-  if (!speakerPromise) {
-    loadedBaseUrl = baseUrl || './tts';
-    speakerPromise = load('chibi-tts', {
-      base: loadedBaseUrl,
+function resolveModelKey(voice: string): TtsModelKey {
+  return voice === 'maid-k2-3481' ? 'maid-k2-3481' : 'chibi-tts';
+}
+
+function joinBaseUrl(base: string, relPath: string): string {
+  return `${base.replace(/\/+$/, '')}/${relPath.replace(/^\/+/, '')}`;
+}
+
+function ensureReader(baseUrl: string): Promise<YomiReader> {
+  const targetBase = baseUrl || './tts';
+  if (!readerPromise || readerBaseUrl !== targetBase) {
+    readerBaseUrl = targetBase;
+    readerPromise = loadYomi('chibi-yomi', {
+      base: targetBase,
       cache: false,
     }).catch((err) => {
-      speakerPromise = null;
+      readerPromise = null;
       throw err;
     });
   }
-  return speakerPromise;
+  return readerPromise;
+}
+
+function releaseActiveSpeaker(): void {
+  if (!activeSpeaker) return;
+  const prev = activeSpeaker;
+  activeSpeaker = null;
+  activeModelKey = null;
+  activeSpeakerBaseUrl = '';
+  try {
+    prev.synthesizer.free();
+  } catch {
+    // Ignore errors when freeing an already-disposed synthesizer
+  }
+}
+
+async function ensureSpeaker(
+  modelKey: TtsModelKey,
+  baseUrl: string,
+  gen: number
+): Promise<Speaker | null> {
+  const targetBase = baseUrl || './tts';
+  let resolvedSpeaker: Speaker | null = null;
+
+  const runTransition = async (): Promise<void> => {
+    if (gen !== activeGen) return;
+
+    if (
+      activeSpeaker &&
+      activeModelKey === modelKey &&
+      activeSpeakerBaseUrl === targetBase
+    ) {
+      resolvedSpeaker = activeSpeaker;
+      return;
+    }
+
+    const reader = await ensureReader(targetBase);
+    if (gen !== activeGen) return;
+
+    let nextSpeaker: Speaker;
+    if (modelKey === 'maid-k2-3481') {
+      const modelUrl = joinBaseUrl(targetBase, MAID_K2_MODEL_REL_PATH);
+      const bytes = await fetchChecked(modelUrl, MAID_K2_MODEL_CHECK, {
+        cache: false,
+      });
+      if (gen !== activeGen) return;
+      releaseActiveSpeaker();
+      nextSpeaker = await loadTts(bytes, { reader });
+    } else {
+      releaseActiveSpeaker();
+      nextSpeaker = await loadTts('chibi-tts', {
+        base: targetBase,
+        cache: false,
+        reader,
+      });
+    }
+
+    activeSpeaker = nextSpeaker;
+    activeModelKey = modelKey;
+    activeSpeakerBaseUrl = targetBase;
+
+    if (gen !== activeGen) return;
+    resolvedSpeaker = nextSpeaker;
+  };
+
+  const nextChain = speakerTransition.then(runTransition, runTransition);
+  speakerTransition = nextChain.catch(() => {});
+  await nextChain;
+
+  return gen === activeGen ? resolvedSpeaker : null;
 }
 
 async function handleSpeak(req: Extract<PetTtsWorkerRequest, { type: 'speak' }>): Promise<void> {
   const { gen, sentences, voice, speed, emotion, intensity, isPreview } = req;
   if (gen < activeGen) return;
 
-  let speaker: Speaker;
+  const modelKey = resolveModelKey(voice);
+
+  let speaker: Speaker | null;
   try {
-    speaker = await ensureSpeaker(loadedBaseUrl);
+    speaker = await ensureSpeaker(modelKey, loadedBaseUrl, gen);
   } catch (err) {
     if (gen === activeGen) {
       post({
@@ -79,7 +178,7 @@ async function handleSpeak(req: Extract<PetTtsWorkerRequest, { type: 'speak' }>)
     return;
   }
 
-  if (gen !== activeGen) return;
+  if (!speaker || gen !== activeGen) return;
 
   const chosenVoice = speaker.voices.includes(voice)
     ? voice
@@ -193,12 +292,12 @@ self.onmessage = (event: MessageEvent<PetTtsWorkerRequest>) => {
 
   if (data.type === 'init') {
     loadedBaseUrl = data.baseUrl || './tts';
-    void ensureSpeaker(loadedBaseUrl)
-      .then((speaker) => {
+    void ensureReader(loadedBaseUrl)
+      .then(() => {
         post({
           type: 'ready',
-          sampleRate: speaker.sampleRate,
-          voices: [...speaker.voices],
+          sampleRate: 24000,
+          voices: [...VALID_TTS_VOICES],
         });
       })
       .catch((err) => {

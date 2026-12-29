@@ -33,6 +33,7 @@ import {
   MIN_SLEEP_DROWSY_START_SEC,
   SLEEP_FULL_OFFSET_SEC,
 } from './engine/petInteractions';
+import { normalizeTtsVoice } from './engine/petTtsText';
 import {
   PET_TRANSLATIONS,
   detectInitialPetLanguage,
@@ -47,7 +48,6 @@ import type {
   PetSettingsState,
   PetSleepPatch,
   PetTtsPatch,
-  PetTtsVoice,
 } from './types/petBridge';
 
 type SettingsCategoryId = 'general' | 'models' | 'character' | 'workspace';
@@ -73,7 +73,6 @@ const MAX_TTS_SPEED = 1.5;
 const DEFAULT_TTS_VOLUME = 1.0;
 const MIN_TTS_VOLUME = 0.0;
 const MAX_TTS_VOLUME = 1.0;
-const DEFAULT_TTS_VOICE: PetTtsVoice = 'mio';
 
 function clampTtsSpeed(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_TTS_SPEED;
@@ -83,10 +82,6 @@ function clampTtsSpeed(value: number): number {
 function clampTtsVolume(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_TTS_VOLUME;
   return Math.round(Math.min(MAX_TTS_VOLUME, Math.max(MIN_TTS_VOLUME, value)) * 100) / 100;
-}
-
-function normalizeTtsVoiceOption(value: unknown): PetTtsVoice {
-  return value === 'yamato' ? 'yamato' : DEFAULT_TTS_VOICE;
 }
 
 function createInitialSettingsState(lang: PetResolvedLanguage): PetSettingsState {
@@ -541,7 +536,7 @@ export function PetSettingsApp() {
     return {
       presetId: entry?.presetId || defaultPresetId,
       customInstruction: entry?.customInstruction ?? '',
-      voice: normalizeTtsVoiceOption(entry?.voice),
+      voice: normalizeTtsVoice(entry?.voice),
       hasAppearanceOverride,
       packDefaultAppearance,
       appearance: hasAppearanceOverride ? (entry?.appearance ?? '') : packDefaultAppearance,
@@ -1012,7 +1007,7 @@ export function PetSettingsApp() {
               patch.customInstruction !== undefined
                 ? normalizeInstructionForCompare(patch.customInstruction, maxInstructionLength)
                 : prevEntry?.customInstruction ?? '',
-            voice: normalizeTtsVoiceOption(patch.voice ?? prevEntry?.voice),
+            voice: normalizeTtsVoice(patch.voice ?? prevEntry?.voice),
             ...(typeof prevEntry?.appearance === 'string'
               ? { appearance: prevEntry.appearance }
               : {}),
@@ -1114,7 +1109,7 @@ export function PetSettingsApp() {
   const handleSelectVoice = useCallback(
     (rawVoice: string) => {
       if (!effectiveCharacterId) return;
-      const nextVoice = normalizeTtsVoiceOption(rawVoice);
+      const nextVoice = normalizeTtsVoice(rawVoice);
       if (nextVoice === savedPersona.voice) return;
       void handleSavePersona(effectiveCharacterId, { voice: nextVoice }, false);
     },
@@ -2574,6 +2569,7 @@ export function PetSettingsApp() {
                     >
                       <option value="mio">{t.ttsVoiceMioLabel}</option>
                       <option value="yamato">{t.ttsVoiceYamatoLabel}</option>
+                      <option value="maid-k2-3481">{t.ttsVoiceMaidK2Label}</option>
                     </select>
 
                     <button

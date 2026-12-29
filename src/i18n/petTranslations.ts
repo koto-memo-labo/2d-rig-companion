@@ -102,6 +102,7 @@ export interface PetTranslationDict {
   ttsVoiceDesc: string;
   ttsVoiceMioLabel: string;
   ttsVoiceYamatoLabel: string;
+  ttsVoiceMaidK2Label: string;
   ttsPreviewButton: string;
   ttsPreviewPlaying: string;
   ttsPreviewSample: string;
@@ -269,6 +270,7 @@ const JA: PetTranslationDict = {
   ttsVoiceDesc: 'このキャラクターの日本語読み上げに使う声を選択します（変更しても会話履歴はリセットされません）。',
   ttsVoiceMioLabel: 'mio（女性・明るい）',
   ttsVoiceYamatoLabel: 'yamato（男性・落ち着いた）',
+  ttsVoiceMaidK2Label: 'AIメイド K2-3481（女性）',
   ttsPreviewButton: '試聴',
   ttsPreviewPlaying: '再生中...',
   ttsPreviewSample: 'こんにちは！音声のテストです。',
@@ -451,6 +453,7 @@ const EN: PetTranslationDict = {
   ttsVoiceDesc: 'Choose the Japanese voice used for this character (changing voice keeps your conversation history).',
   ttsVoiceMioLabel: 'mio (Female · Bright)',
   ttsVoiceYamatoLabel: 'yamato (Male · Calm)',
+  ttsVoiceMaidK2Label: 'AI Maid K2-3481 (Female)',
   ttsPreviewButton: 'Preview',
   ttsPreviewPlaying: 'Playing...',
   ttsPreviewSample: 'こんにちは！音声のテストです。',

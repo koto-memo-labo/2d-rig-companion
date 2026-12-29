@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   DEFAULT_TTS_MAX_CHARS,
   containsJapanese,
+  isValidTtsVoice,
   normalizeTtsVoice,
   prepareTtsInput,
   preprocessTtsText,
@@ -112,9 +113,14 @@ test('prepareTtsInput gates on language=en and Japanese presence, and supports p
   assert.equal(mixedRes.speakable, true);
   assert.deepEqual(mixedRes.sentences, ['今日はよろしくお願いします。']);
 
-  // Voice normalization helper
+  // Voice validation & normalization helpers
+  assert.equal(isValidTtsVoice('mio'), true);
+  assert.equal(isValidTtsVoice('yamato'), true);
+  assert.equal(isValidTtsVoice('maid-k2-3481'), true);
+  assert.equal(isValidTtsVoice('unknown'), false);
   assert.equal(normalizeTtsVoice('mio'), 'mio');
   assert.equal(normalizeTtsVoice('yamato'), 'yamato');
+  assert.equal(normalizeTtsVoice('maid-k2-3481'), 'maid-k2-3481');
   assert.equal(normalizeTtsVoice('unknown'), 'mio');
 });
 

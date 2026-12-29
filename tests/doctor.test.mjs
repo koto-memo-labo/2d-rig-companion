@@ -107,11 +107,15 @@ function createTempRepo({
   if (withTtsModels) {
     const ttsDir = path.join(root, 'public', 'tts', 'chibi-tts', 'chibi-runtime');
     const yomiDir = path.join(root, 'public', 'tts', 'chibi-yomi', 'chibi-runtime');
+    const maidDir = path.join(root, 'public', 'tts', 'maid-k2-3481');
     fs.mkdirSync(ttsDir, { recursive: true });
     fs.mkdirSync(yomiDir, { recursive: true });
+    fs.mkdirSync(maidDir, { recursive: true });
     fs.writeFileSync(path.join(ttsDir, 'chibi-tts-int4.gguf'), 'gguf');
     fs.writeFileSync(path.join(yomiDir, 'chibi-yomi-int4.gguf'), 'gguf');
     fs.writeFileSync(path.join(root, 'public', 'tts', 'chibi-yomi', 'words.tsv'), 'test\tテスト\n');
+    fs.writeFileSync(path.join(maidDir, 'chibi-tts-int8.gguf'), 'gguf');
+    fs.writeFileSync(path.join(maidDir, 'NOTICE'), 'Apache-2.0 NOTICE\n');
   }
 
   if (withIcons) {
@@ -609,6 +613,56 @@ test('formatDoctorReport renders aligned Japanese and English text with stable E
     const formattedEn = formatDoctorReport(enReport, { color: false });
     assert.match(formattedEn, /Environment Doctor/);
     assert.match(formattedEn, /Recommended Next Steps:/);
+  } finally {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test('runDoctor tts-models check reports OK when all assets exist and WARN when maid-k2-3481 assets are missing', async () => {
+  const repoRoot = createTempRepo({
+    platform: 'linux',
+    withDist: true,
+    withTtsModels: true,
+  });
+  try {
+    const okReport = await runDoctor({
+      repoRoot,
+      cwd: repoRoot,
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '22.21.1',
+      npmVersion: '10.9.4',
+      lang: 'en',
+      env: { PATH: '' },
+      playwrightExecutablePath: () => null,
+    });
+    const okTts = okReport.checks.find((c) => c.id === 'tts-models');
+    assert.equal(okTts?.status, 'OK');
+    assert.equal(okTts?.details.presentCount, 5);
+    assert.deepEqual(okTts?.details.missing, []);
+
+    // Remove maid-k2-3481 model and NOTICE -> WARN listing both missing files
+    fs.unlinkSync(path.join(repoRoot, 'public', 'tts', 'maid-k2-3481', 'chibi-tts-int8.gguf'));
+    fs.unlinkSync(path.join(repoRoot, 'public', 'tts', 'maid-k2-3481', 'NOTICE'));
+
+    const warnReport = await runDoctor({
+      repoRoot,
+      cwd: repoRoot,
+      platform: 'linux',
+      arch: 'x64',
+      nodeVersion: '22.21.1',
+      npmVersion: '10.9.4',
+      lang: 'en',
+      env: { PATH: '' },
+      playwrightExecutablePath: () => null,
+    });
+    const warnTts = warnReport.checks.find((c) => c.id === 'tts-models');
+    assert.equal(warnTts?.status, 'WARN');
+    assert.equal(warnTts?.details.presentCount, 3);
+    assert.deepEqual(warnTts?.details.missing, [
+      path.join('public', 'tts', 'maid-k2-3481', 'chibi-tts-int8.gguf'),
+      path.join('public', 'tts', 'maid-k2-3481', 'NOTICE'),
+    ]);
   } finally {
     fs.rmSync(repoRoot, { recursive: true, force: true });
   }

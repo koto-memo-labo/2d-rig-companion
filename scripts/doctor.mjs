@@ -978,6 +978,8 @@ export async function runDoctor(options = {}) {
     path.join('public', 'tts', 'chibi-tts', 'chibi-runtime', 'chibi-tts-int4.gguf'),
     path.join('public', 'tts', 'chibi-yomi', 'chibi-runtime', 'chibi-yomi-int4.gguf'),
     path.join('public', 'tts', 'chibi-yomi', 'words.tsv'),
+    path.join('public', 'tts', 'maid-k2-3481', 'chibi-tts-int8.gguf'),
+    path.join('public', 'tts', 'maid-k2-3481', 'NOTICE'),
   ];
   const missingTts = ttsRequiredFiles.filter(
     (rel) => !isRegularFileSafe(path.join(repoRoot, rel), existsSync, statSync)

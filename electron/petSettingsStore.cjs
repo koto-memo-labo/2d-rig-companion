@@ -31,7 +31,7 @@ const DEFAULT_TTS_VOLUME = 1.0;
 const MIN_TTS_VOLUME = 0.0;
 const MAX_TTS_VOLUME = 1.0;
 const DEFAULT_TTS_VOICE = 'mio';
-const SUPPORTED_TTS_VOICES = Object.freeze(['mio', 'yamato']);
+const SUPPORTED_TTS_VOICES = Object.freeze(['mio', 'yamato', 'maid-k2-3481']);
 const SUPPORTED_TTS_VOICE_SET = new Set(SUPPORTED_TTS_VOICES);
 const FORBIDDEN_KEYS = FORBIDDEN_CHARACTER_KEYS;
 

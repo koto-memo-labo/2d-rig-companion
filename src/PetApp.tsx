@@ -30,6 +30,7 @@ import { Live2DPhysicsEngine } from './engine/physics';
 import { Live2DWebGLRenderer } from './engine/webglRenderer';
 import { AudioLipSyncAnalyzer, WebcamFaceTracker } from './engine/faceTracker';
 import { PetTtsPlayer } from './engine/petTtsPlayer';
+import { DEFAULT_TTS_VOICE, normalizeTtsVoice } from './engine/petTtsText';
 import type { MouthShape } from './engine/speech';
 import {
   buildVisemeTimeline,
@@ -1016,7 +1017,9 @@ export function PetApp() {
         }
         const replyText = typeof evt.text === 'string' ? evt.text : '';
         const targetCharId = evt.characterId || characterIdRef.current;
-        const voice = evt.voice ?? personaVoicesRef.current[targetCharId] ?? 'mio';
+        const voice = normalizeTtsVoice(
+          evt.voice ?? personaVoicesRef.current[targetCharId] ?? DEFAULT_TTS_VOICE
+        );
         const acceptedByTts = Boolean(
           ttsPlayerRef.current?.speak(replyText, {
             voice,

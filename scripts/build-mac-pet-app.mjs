@@ -412,9 +412,17 @@ function main() {
     fs.copyFileSync(path.join(ELECTRON_DIR, file), path.join(destElectronDir, file));
   }
 
-  // Copy built frontend dist/
+  // Copy built frontend dist/ (includes dist/tts/maid-k2-3481/NOTICE and LICENSE)
   const appDistDir = path.join(appDir, 'dist');
   run('cp', ['-R', DIST_DIR, appDistDir]);
+
+  // Copy top-level LICENSE and THIRD_PARTY_NOTICES.md into the app bundle
+  for (const noticeFile of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+    const src = path.join(PROJECT_ROOT, noticeFile);
+    if (fs.existsSync(src) && fs.statSync(src).isFile()) {
+      fs.copyFileSync(src, path.join(appDir, noticeFile));
+    }
+  }
 
   // Bundle optional assets-src/<packId>/master.png into dist/characters/<packId>/master.png
   const { bundled: bundledMasters } = bundlePackMasterImages({

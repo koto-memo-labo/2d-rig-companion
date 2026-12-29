@@ -775,10 +775,23 @@ test('setTts persists and clamps speed/volume, preserves unknown tts subfields, 
     store.setTts({ enabled: 'yes', speed: NaN, volume: Infinity });
     assert.equal(fs.readFileSync(store.filePath, 'utf8'), beforeNoop);
 
-    // Voice normalization
+    // Voice normalization & persistence (including 3rd voice maid-k2-3481)
     assert.equal(normalizeSettings({ personas: { a: { voice: 'yamato' } } }).personas.a.voice, 'yamato');
     assert.equal(normalizeSettings({ personas: { a: { voice: 'mio' } } }).personas.a.voice, 'mio');
+    assert.equal(
+      normalizeSettings({ personas: { a: { voice: 'maid-k2-3481' } } }).personas.a.voice,
+      'maid-k2-3481'
+    );
+    assert.equal(
+      normalizeSettings({ personas: { a: { voice: '  MAID-K2-3481  ' } } }).personas.a.voice,
+      'maid-k2-3481'
+    );
     assert.equal(normalizeSettings({ personas: { a: { voice: 'other' } } }).personas.a.voice, 'mio');
+
+    const savedMaid = store.setPersona('maid-char', { voice: 'maid-k2-3481' });
+    assert.equal(savedMaid.personas['maid-char'].voice, 'maid-k2-3481');
+    const reloadedStore = createPetSettingsStore({ userDataPath: tmpDir });
+    assert.equal(reloadedStore.getPersona('maid-char').voice, 'maid-k2-3481');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

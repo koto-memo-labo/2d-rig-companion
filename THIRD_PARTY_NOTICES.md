@@ -46,6 +46,17 @@ This project (**2D Rig Companion**) is distributed as source code under the **GN
 - **License**: Apache License 2.0 (Apache-2.0)
 - **Status**: Redistributed **unmodified** for offline local Japanese text-to-speech synthesis.
 
+### AI Maid K2-3481 for chibi-tts (`uezo/maid-k2-3481-chibi-tts`)
+
+- **Location**: `public/tts/maid-k2-3481/chibi-tts-int8.gguf`, `public/tts/maid-k2-3481/NOTICE`, `public/tts/maid-k2-3481/LICENSE`
+- **Model Repository**: `uezo/maid-k2-3481-chibi-tts` (https://huggingface.co/uezo/maid-k2-3481-chibi-tts)
+- **Copyright**: Copyright 2026 uezo (https://x.com/uezochan)
+- **License**: Apache License 2.0 (see [public/tts/maid-k2-3481/LICENSE](./public/tts/maid-k2-3481/LICENSE) and mandatory attribution [public/tts/maid-k2-3481/NOTICE](./public/tts/maid-k2-3481/NOTICE))
+- **Status**: Redistributed **unmodified** together with its original `NOTICE` and `LICENSE` files for offline local Japanese text-to-speech synthesis (single-speaker voice `maid-k2-3481`, INT8 quantized export).
+- **Upstream & Source Attribution Summary (from `NOTICE`)**:
+  - Derived from `simulacra-inc/chibi-tts` (Apache License 2.0, Sakasegawa and Muhammed Nazeem, based on tiny-voca).
+  - Source voice model (`AI Maid K2-3481 Multilingual`) credits: Bert-VITS2 2.1 base model via `litagin/Style-Bert-VITS2-1.0-base` (CC0 1.0; Fish Audio and Bert-VITS2 contributors), Japanese speech generated with Irodori-TTS v4.1 Small (Aratako, MIT License), English/Mandarin speech generated with Qwen3-TTS (Qwen Team, Alibaba, Apache-2.0), AICA corpus (`reinehonoka/aica-corpus`, CC0 1.0), ITA corpus (`mmorise/ita-corpus`, Unlicense), THCHS-30 prompt text (CSLT, Tsinghua University, Apache-2.0), and CMU ARCTIC prompt text (Carnegie Mellon University). See [public/tts/maid-k2-3481/NOTICE](./public/tts/maid-k2-3481/NOTICE) for the complete reproduced notice.
+
 ---
 
 ## 3. Major Open-Source Dependencies

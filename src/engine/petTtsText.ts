@@ -1,7 +1,7 @@
-export type PetTtsVoice = 'mio' | 'yamato';
+export type PetTtsVoice = 'mio' | 'yamato' | 'maid-k2-3481';
 
 export const DEFAULT_TTS_VOICE: PetTtsVoice = 'mio';
-export const VALID_TTS_VOICES: readonly PetTtsVoice[] = ['mio', 'yamato'];
+export const VALID_TTS_VOICES: readonly PetTtsVoice[] = ['mio', 'yamato', 'maid-k2-3481'];
 export const DEFAULT_TTS_MAX_CHARS = 500;
 
 const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF\u3005]/;
@@ -10,7 +10,7 @@ const OPENING_BRACKETS = '「『（(【〈《“‘';
 const CLOSING_BRACKETS = '」』）)】〉》"\'”’';
 
 export function isValidTtsVoice(value: unknown): value is PetTtsVoice {
-  return value === 'mio' || value === 'yamato';
+  return value === 'mio' || value === 'yamato' || value === 'maid-k2-3481';
 }
 
 export function normalizeTtsVoice(value: unknown): PetTtsVoice {
