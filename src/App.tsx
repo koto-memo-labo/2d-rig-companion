@@ -43,6 +43,7 @@ import {
 import type { CharacterPropSpec } from './characters/types';
 import { parseRigManifest } from './characters/parseRig';
 import { Live2DPhysicsEngine } from './engine/physics';
+import { createCursorLagState, stepCursorLag3Stage } from './engine/organicMotion';
 import { Live2DWebGLRenderer } from './engine/webglRenderer';
 import { AudioLipSyncAnalyzer, WebcamFaceTracker } from './engine/faceTracker';
 import { IPhoneVtsTracker } from './engine/iphoneTracker';
@@ -317,7 +318,7 @@ export function App() {
   const targetExprRef = useRef<Partial<ParamValues> | null>(null);
   const liveParamsRef = useLazyRef(createDefaultParams);
   const cursorTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const cursorSmoothRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const cursorLagRef = useLazyRef(createCursorLagState);
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
   const touchGestureRef = useRef<{
@@ -1049,22 +1050,30 @@ export function App() {
       let allowAutoBlink = true;
 
       if (mode === 'cursor') {
-        const cAlpha = 1 - Math.exp(-8.5 * dt);
-        cursorSmoothRef.current.x = lerp(cursorSmoothRef.current.x, cursorTargetRef.current.x, cAlpha);
-        cursorSmoothRef.current.y = lerp(cursorSmoothRef.current.y, cursorTargetRef.current.y, cAlpha);
-        const cx = cursorSmoothRef.current.x;
-        const cy = cursorSmoothRef.current.y;
+        const cursorLag = cursorLagRef.current;
+        stepCursorLag3Stage(
+          cursorLag,
+          cursorTargetRef.current.x,
+          cursorTargetRef.current.y,
+          dt
+        );
+        const eyeX = cursorLag.eyeX;
+        const eyeY = cursorLag.eyeY;
+        const headX = cursorLag.headX;
+        const headY = cursorLag.headY;
+        const bodyX = cursorLag.bodyX;
+        const bodyY = cursorLag.bodyY;
 
-        working.ParamAngleX = cx * 24;
-        working.ParamAngleY = cy * 18;
-        working.ParamAngleZ = cx * -7.5;
-        working.ParamBodyAngleX = cx * 9.5;
-        working.ParamBodyAngleY = cy * 4.5;
-        working.ParamBodyAngleZ = cx * -5.5;
-        working.ParamEyeBallX = cx * 0.88;
-        working.ParamEyeBallY = cy * 0.75;
-        working.ParamArmL = -cx * 0.14 + cy * 0.08;
-        working.ParamArmR = cx * 0.14 + cy * 0.08;
+        working.ParamAngleX = headX * 24;
+        working.ParamAngleY = headY * 18;
+        working.ParamAngleZ = headX * -7.5;
+        working.ParamBodyAngleX = bodyX * 9.5;
+        working.ParamBodyAngleY = bodyY * 4.5;
+        working.ParamBodyAngleZ = bodyX * -5.5;
+        working.ParamEyeBallX = eyeX * 0.88;
+        working.ParamEyeBallY = eyeY * 0.75;
+        working.ParamArmL = -bodyX * 0.14 + bodyY * 0.08;
+        working.ParamArmR = bodyX * 0.14 + bodyY * 0.08;
       } else if (mode === 'demo') {
         const tSec = now / 1000;
         working.ParamAngleX = Math.sin(tSec * 0.92) * 16 + Math.sin(tSec * 0.37) * 4;

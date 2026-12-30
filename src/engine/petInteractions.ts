@@ -1,4 +1,5 @@
 import type { ParamValues } from '../types/live2d';
+import { sampleSmoothNoise1D } from './organicMotion.ts';
 import type { PhysicsExternalForces } from './physics';
 import type { PetMotionState } from './webglRenderer';
 
@@ -206,6 +207,9 @@ export class PetInteractionController {
   private swayCooldown = 7.5;
   private swayElapsed = -1;
   private swayDuration = 3.8;
+  private idleDriftTime = 0;
+  private idleDriftBlend = 0;
+  private idleCalmElapsed = 0;
 
   // Chat thinking state
   private chatThinking = false;
@@ -302,6 +306,9 @@ export class PetInteractionController {
     this.chatThinkingTime = 0;
     this.chatFocused = false;
     this.ttsSpeaking = false;
+    this.idleDriftTime = 0;
+    this.idleDriftBlend = 0;
+    this.idleCalmElapsed = 0;
     this.clearChatEmotion();
     this.queuedSpawns = [];
   }
@@ -1535,6 +1542,71 @@ export class PetInteractionController {
       } else {
         this.swayElapsed = -1;
       }
+    }
+
+    // Subtle aperiodic idle micro-drift while awake & calm
+    this.idleDriftTime += dt;
+    const canIdleDrift =
+      !ctx.externalFaceActive &&
+      this.dragBlend < 0.1 &&
+      this.sleepBlend < 0.15 &&
+      this.petBlend < 0.15 &&
+      this.clickKind === null &&
+      this.chatThinkingBlend < 0.1 &&
+      this.chatEmotion === null &&
+      this.wakeElapsed < 0;
+
+    if (ctx.externalFaceActive) {
+      this.idleCalmElapsed = 0;
+      this.idleDriftBlend = 0;
+    } else {
+      const idleCalmActive = canIdleDrift && this.nodElapsed < 0;
+      if (idleCalmActive) {
+        this.idleCalmElapsed = Math.min(2.0, this.idleCalmElapsed + dt);
+      } else {
+        this.idleCalmElapsed = 0;
+      }
+      const calmFactor = idleCalmActive
+        ? smoothstep(0.25, 1.25, this.idleCalmElapsed) *
+          (1 - smoothstep(0, 0.1, this.dragBlend)) *
+          (1 - smoothstep(0, 0.15, this.sleepBlend)) *
+          (1 - smoothstep(0, 0.15, this.petBlend)) *
+          (1 - smoothstep(0, 0.1, this.chatThinkingBlend))
+        : 0;
+      const driftRate = calmFactor > this.idleDriftBlend ? 2.5 : 8.0;
+      this.idleDriftBlend = lerp(
+        this.idleDriftBlend,
+        calmFactor,
+        1 - Math.exp(-driftRate * dt)
+      );
+      if (calmFactor === 0 && this.idleDriftBlend < 0.002) {
+        this.idleDriftBlend = 0;
+      }
+    }
+
+    if (canIdleDrift && this.idleDriftBlend > 0.002) {
+      const t = this.idleDriftTime;
+      const w = this.idleDriftBlend;
+      working.ParamAngleX = clamp(
+        working.ParamAngleX + sampleSmoothNoise1D(t * 0.23, 101) * 1.8 * w,
+        -30,
+        30
+      );
+      working.ParamAngleY = clamp(
+        working.ParamAngleY + sampleSmoothNoise1D(t * 0.19, 211) * 1.1 * w,
+        -30,
+        30
+      );
+      working.ParamAngleZ = clamp(
+        working.ParamAngleZ + sampleSmoothNoise1D(t * 0.17, 307) * 1.4 * w,
+        -30,
+        30
+      );
+      working.ParamBodyAngleZ = clamp(
+        working.ParamBodyAngleZ + sampleSmoothNoise1D(t * 0.13, 401) * 0.9 * w,
+        -12,
+        12
+      );
     }
 
     let stateLabel: PetInteractionStepResult['stateLabel'] = 'idle';

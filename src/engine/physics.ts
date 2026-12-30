@@ -1,5 +1,6 @@
 import { createDefaultParams, type ParamValues, type PhysicsConfig } from '../types/live2d';
 import { MultiPendulumChain } from './bezierWarp';
+import { sampleExponentialBlinkInterval, sampleSmoothNoise1D } from './organicMotion.ts';
 
 export interface PhysicsExternalForces {
   /** Extra horizontal inertia impulse (e.g. window drag sway or hop bounce) */
@@ -95,6 +96,11 @@ export class Live2DPhysicsEngine {
   private blinkPhase = -1;
   private stageScratch = new Float32Array(4);
   private outParams: ParamValues = createDefaultParams();
+  private rng: () => number;
+
+  constructor(rng: () => number = Math.random) {
+    this.rng = rng;
+  }
 
   public reset(): void {
     this.hairFrontChain.reset();
@@ -151,9 +157,10 @@ export class Live2DPhysicsEngine {
         this.blinkTimer -= dt;
         if (this.blinkTimer <= 0) {
           this.blinkPhase = 0;
-          const isDoubleBlink = Math.random() < 0.16;
-          const jitter = 0.65 + Math.random() * 0.7;
-          this.blinkTimer = isDoubleBlink ? 0.28 : Math.max(1.2, config.blinkInterval * jitter);
+          const isDoubleBlink = this.rng() < 0.16;
+          this.blinkTimer = isDoubleBlink
+            ? 0.28
+            : sampleExponentialBlinkInterval(config.blinkInterval, this.rng);
         }
       } else {
         const blinkDuration = 0.19;
@@ -201,9 +208,16 @@ export class Live2DPhysicsEngine {
       const clothMult = config.clothIntensity;
       const jellyMult = config.eyeJellyIntensity;
 
-      // Ambient subtle studio breeze so hair & ribbons never look completely frozen
-      const breeze1 = Math.sin(this.elapsed * 1.45) * 0.042 + Math.sin(this.elapsed * 2.7) * 0.014;
-      const breeze2 = Math.sin(this.elapsed * 1.2 + 0.8) * 0.05;
+      // Ambient subtle studio breeze (sine + aperiodic 1D gradient noise) so hair & ribbons never loop mechanically
+      const breezeNoise1 = sampleSmoothNoise1D(this.elapsed * 0.42, 11);
+      const breezeNoise2 = sampleSmoothNoise1D(this.elapsed * 0.34, 29);
+      const breeze1 =
+        Math.sin(this.elapsed * 1.45) * 0.024 +
+        Math.sin(this.elapsed * 2.7) * 0.008 +
+        breezeNoise1 * 0.022;
+      const breeze2 =
+        Math.sin(this.elapsed * 1.2 + 0.8) * 0.026 +
+        breezeNoise2 * 0.022;
 
       const headGravityTilt = (-out.ParamAngleZ / 30) * 0.72 + (-out.ParamBodyAngleZ / 15) * 0.35;
       const hairImpulse = (-vx * 0.017 - vz * 0.025 - vbz * 0.032) * 16 + extLateral * 1.15;

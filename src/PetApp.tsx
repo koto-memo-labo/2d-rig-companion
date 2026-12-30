@@ -27,6 +27,11 @@ import type {
   PetTtsVoice,
 } from './types/petBridge';
 import { Live2DPhysicsEngine } from './engine/physics';
+import {
+  createCursorLagState,
+  stepCursorLag3Stage,
+  type CursorLagState,
+} from './engine/organicMotion';
 import { Live2DWebGLRenderer } from './engine/webglRenderer';
 import { AudioLipSyncAnalyzer, WebcamFaceTracker } from './engine/faceTracker';
 import { PetTtsPlayer } from './engine/petTtsPlayer';
@@ -308,7 +313,7 @@ export function PetApp() {
   const partStatesRef = useRef<PetPartStateMap>({});
   const remoteFrameRef = useRef<PetLiveFrame | null>(null);
   const cursorTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const cursorSmoothRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const cursorLagRef = useRef<CursorLagState>(createCursorLagState());
 
   const characterIdRef = useRef(characterId);
   characterIdRef.current = characterId;
@@ -1231,32 +1236,31 @@ export function PetApp() {
           );
         } else if (mode !== 'manual') {
           const petSuppression = smoothstep(0, 1, interactionsRef.current.getPetBlend());
-          const followRate = lerp(8.5, 3.0, petSuppression);
-          const cAlpha = 1 - Math.exp(-followRate * dt);
-          cursorSmoothRef.current.x = lerp(
-            cursorSmoothRef.current.x,
+          const cursorLag = cursorLagRef.current;
+          const followScale = stepCursorLag3Stage(
+            cursorLag,
             cursorTargetRef.current.x,
-            cAlpha
-          );
-          cursorSmoothRef.current.y = lerp(
-            cursorSmoothRef.current.y,
             cursorTargetRef.current.y,
-            cAlpha
+            dt,
+            petSuppression
           );
-          const followScale = 1 - petSuppression * 0.9;
-          const cx = cursorSmoothRef.current.x * followScale;
-          const cy = cursorSmoothRef.current.y * followScale;
+          const eyeX = cursorLag.eyeX * followScale;
+          const eyeY = cursorLag.eyeY * followScale;
+          const headX = cursorLag.headX * followScale;
+          const headY = cursorLag.headY * followScale;
+          const bodyX = cursorLag.bodyX * followScale;
+          const bodyY = cursorLag.bodyY * followScale;
 
-          working.ParamAngleX = cx * 24;
-          working.ParamAngleY = cy * 18;
-          working.ParamAngleZ = cx * -7.5;
-          working.ParamBodyAngleX = cx * 9.5;
-          working.ParamBodyAngleY = cy * 4.5;
-          working.ParamBodyAngleZ = cx * -5.5;
-          working.ParamEyeBallX = cx * 0.88;
-          working.ParamEyeBallY = cy * 0.75;
-          working.ParamArmL = -cx * 0.14 + cy * 0.08;
-          working.ParamArmR = cx * 0.14 + cy * 0.08;
+          working.ParamAngleX = headX * 24;
+          working.ParamAngleY = headY * 18;
+          working.ParamAngleZ = headX * -7.5;
+          working.ParamBodyAngleX = bodyX * 9.5;
+          working.ParamBodyAngleY = bodyY * 4.5;
+          working.ParamBodyAngleZ = bodyX * -5.5;
+          working.ParamEyeBallX = eyeX * 0.88;
+          working.ParamEyeBallY = eyeY * 0.75;
+          working.ParamArmL = -bodyX * 0.14 + bodyY * 0.08;
+          working.ParamArmR = bodyX * 0.14 + bodyY * 0.08;
         }
       }
 
